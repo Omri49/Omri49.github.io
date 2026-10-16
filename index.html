@@ -66,7 +66,7 @@
   <main>
     <header>
       <h1>Privacy Policy</h1>
-      <p class="meta">Effective: July 14, 2026 · Last updated: October 12, 2026</p>
+      <p class="meta">Effective: July 14, 2026 · Last updated: October 16, 2026</p>
     </header>
 
     <p class="summary"><strong>In short:</strong> our games can be played without an account. Some games offer an optional Sign in with Google for a public name on leaderboards; you can delete that account at any time. Game progress is stored on your device. We use Google services for advertising, consent, analytics, crash reporting, remote configuration, and in-app purchases, and Crazy Steps uses Meta to measure its own ads on Facebook and Instagram. Those services may collect device, usage, advertising, and diagnostic data as described below. Some games offer an optional one-time purchase to remove ads; Google Play handles the payment.</p>
@@ -80,7 +80,7 @@
     <p>Our games may store progress, high scores, settings, tutorial state, daily-challenge state, ad frequency information, reward state, purchase ownership, and consent-related state locally on your device. We do not receive this local game data unless a specific item is included in an analytics or crash event described below. Local data remains until you clear the app's storage or uninstall the app, subject to any backup or restore feature provided by your device or app store.</p>
     <p>Our games can always be played as a guest. Apart from the optional sign-in described below, they do not offer user accounts, cloud saves, or chat, and do not collect email addresses, contacts, photos, precise location, or user-created content.</p>
     <h2>2a. Optional sign-in and leaderboards</h2>
-    <p>Some games offer an optional <strong>Sign in with Google</strong> so you can choose a public name and appear on online leaderboards. You can skip it and keep playing as a guest; guests can still view leaderboards. The games that offer sign-in are: <strong>[GAME NAMES]</strong>.</p>
+    <p>Some games offer an optional <strong>Sign in with Google</strong> so you can choose a public name and appear on online leaderboards. You can skip it and keep playing as a guest; guests can still view leaderboards. A game that offers sign-in shows it on its welcome screen, in Settings, or on its leaderboards.</p>
     <p>If you sign in, we use <strong>Firebase Authentication</strong> and <strong>Cloud Firestore</strong>, provided by Google LLC, to store:</p>
     <ul>
       <li><strong>Your Google account email address and a Firebase user ID.</strong> Used only to identify your account and to handle support and deletion requests. Your email address is never shown to other players.</li>
@@ -99,13 +99,15 @@
       <li><strong>Google Analytics for Firebase:</strong> to understand game use and improve balance, reliability, and presentation. This can include pseudonymous app-instance or installation identifiers; device and app information; general location derived from IP address; session and engagement information; and game events such as starting a game, placing pieces or sorting items, clearing lines or levels, score, run duration, choosing an upgrade, using a booster, ad outcomes, whether a purchase was started and its result (never payment details), settings changes, and daily-challenge outcomes. We do not intentionally send raw board layouts, exact touch coordinates, free-form text, or your name or email address.</li>
       <li><strong>Firebase Crashlytics:</strong> to find and fix crashes, application-not-responding events, and nonfatal errors. Reports may include stack traces, relevant app state and logs, app version, device model, operating system, memory and storage information, timestamps, installation and session identifiers, and limited developer-defined categories such as the current screen or error category. Analytics events immediately before a crash may be included as breadcrumbs. We do not set a name, email address, or other direct user ID in Crashlytics.</li>
       <li><strong>Firebase Remote Config:</strong> to safely select game configuration, such as daily-challenge content, without requiring an app update. It may collect country and language codes, time zone, platform and OS version, app and package identifiers, SDK version, Firebase installation identifier, first-open time, and relevant Analytics properties. Remote Config does not make gameplay dependent on an online connection; baked-in defaults remain available offline.</li>
+      <li><strong>Firebase Authentication, Cloud Firestore, and Firebase App Check (only in games that offer sign-in):</strong> to sign you in with your Google account through Android's account picker, store your public name and leaderboard scores (Section 2a), and check that leaderboard requests come from our genuine app rather than an altered copy. Authentication receives your Google account email address and creates a Firebase user ID. App Check uses Google Play Integrity, which may process device and app integrity signals and app identifiers. Leaderboards can be viewed without signing in; that reading is not linked to you.</li>
       <li><strong>Meta App Events (Crazy Steps on Android only):</strong> to measure which of our ads on Meta's apps (such as Facebook and Instagram) lead to installs and play, and to help Meta show those ads to people likely to enjoy the game. It is only turned on where the game does not need to ask for privacy consent; where Google's consent form is shown (for example in the EEA and the UK), the game sends nothing to Meta. When it is on, the Meta SDK, provided by Meta Platforms, Inc. and its affiliates, may collect the Android advertising ID, app install and launch events, session information, the Google Play install referrer, device and app information (such as model, operating system, app version, language, and time zone), IP address (which can indicate general location), and the first completion of each level. We do not send your name, email address, payment details, or game board contents to Meta.</li>
     </ul>
 
     <h2>4. How we use information</h2>
-    <p>We use information to operate and improve the games, provide and measure ads, apply consent choices, understand aggregate gameplay and feature use, diagnose crashes and errors, prevent fraud and abuse, maintain security, and comply with legal obligations. Where applicable, our legal bases include your consent, our legitimate interests in operating and improving the games, performance of the service you request, and compliance with law. You can play the core offline game even when optional analytics or personalized advertising is unavailable.</p>
+    <p>We use information to operate and improve the games, provide optional sign-in, public names, and leaderboards and keep them free of abusive names and cheating, provide and measure ads, apply consent choices, understand aggregate gameplay and feature use, diagnose crashes and errors, prevent fraud and abuse, maintain security, and comply with legal obligations. Where applicable, our legal bases include your consent, our legitimate interests in operating and improving the games, performance of the service you request, and compliance with law. You can play the core offline game even when optional analytics or personalized advertising is unavailable.</p>
 
     <h2>5. When information is shared</h2>
+    <p>If you sign in and post to a leaderboard, your display name, its number tag, and your leaderboard scores are visible to other players of that game. Your email address is never shown.</p>
     <p>Information is transmitted to Google as our analytics, crash-reporting, remote-configuration, consent, advertising, and in-app purchase provider. For Crazy Steps, where described in Section 3, information is also shared with Meta to measure and improve our ads on Meta's apps; Meta may use it under its own terms, including to improve its advertising services. For advertising, Google may share information with or allow processing by ad technology providers identified in the consent message shown in the game. These providers process information under their own terms and privacy policies. We may also disclose information when required by law, to protect users or our rights, or in connection with a business transfer.</p>
     <p>We do not sell personal information for money. Personalized advertising and the disclosure of identifiers to advertising providers may be considered a "sale," "sharing," or targeted advertising under some privacy laws. Where required, you can opt out through the in-game <strong>Settings → Privacy choices</strong> control and through Android's advertising privacy controls.</p>
 
@@ -113,7 +115,7 @@
     <ul>
       <li>Open the game's Settings screen to review or change available privacy choices and to reopen Google's consent form.</li>
       <li>Use Android settings to reset or delete your advertising ID and manage ad privacy choices. Deleting the advertising ID also stops it from being sent to Meta.</li>
-      <li>Clear the game's storage or uninstall it to remove locally stored game data from the device, subject to device backups.</li>
+      <li>Clear the game's storage or uninstall it to remove locally stored game data from the device, subject to device backups. If you signed in, you can change your display name or sign out at any time, and delete your account in the game (Account, then Delete account) or through our <a href="account-deletion.html">account deletion page</a>.</li>
       <li>Contact us to request access, correction, deletion, restriction, objection, portability, or withdrawal of consent where your law provides those rights. We may need enough information to identify the relevant app installation or provider record, and some pseudonymous records may not be reasonably linkable to you.</li>
     </ul>
     <p>Withdrawing consent does not affect processing that was lawful before withdrawal. You may also have the right to complain to your local data-protection authority.</p>
@@ -124,7 +126,7 @@
     <p>We review the data we control and delete or de-identify it when it is no longer needed for the purposes above. For a deletion request, email us with the game name and any information you can safely provide to help locate the record. Do not send sensitive personal information.</p>
 
     <h2>8. Security and international processing</h2>
-    <p>We minimize the information our games send, restrict telemetry to defined fields, use provider access controls, and rely on encrypted HTTPS/TLS transmission supported by Google and Meta SDKs. No system is completely secure. Google, Meta, and their subprocessors may process information in countries other than yours, subject to applicable contractual and legal transfer safeguards.</p>
+    <p>We minimize the information our games send, restrict telemetry to defined fields, use provider access controls, and rely on encrypted HTTPS/TLS transmission supported by Google and Meta SDKs. Sign-in and leaderboard data is stored by Google in the European Union, and access is limited by security rules that let each player change only their own records. No system is completely secure. Google, Meta, and their subprocessors may process information in countries other than yours, subject to applicable contractual and legal transfer safeguards.</p>
 
     <h2>9. Children</h2>
     <p>Our games are intended for adults aged 18 and older and are not directed to children. Anyone under 18 should not use a covered game. We do not knowingly collect personal information directly from children. Store content ratings can vary by country and are separate from this intended-audience restriction. If you believe a child provided personal information through a covered game, contact us so we can investigate and take appropriate action.</p>
@@ -140,6 +142,7 @@
 
     <footer>
       <p>Privacy contact: <a href="mailto:omribaroz60@gmail.com?subject=Game%20privacy%20request">omribaroz60@gmail.com</a></p>
+      <p><a href="account-deletion.html">Delete your account</a></p>
     </footer>
   </main>
 </body>
