@@ -69,7 +69,7 @@
       <p class="meta">Effective: July 14, 2026 · Last updated: October 12, 2026</p>
     </header>
 
-    <p class="summary"><strong>In short:</strong> our games can be played without an account. Game progress is stored on your device. We use Google services for advertising, consent, analytics, crash reporting, remote configuration, and in-app purchases, and Crazy Steps uses Meta to measure its own ads on Facebook and Instagram. Those services may collect device, usage, advertising, and diagnostic data as described below. Some games offer an optional one-time purchase to remove ads; Google Play handles the payment.</p>
+    <p class="summary"><strong>In short:</strong> our games can be played without an account. Some games offer an optional Sign in with Google for a public name on leaderboards; you can delete that account at any time. Game progress is stored on your device. We use Google services for advertising, consent, analytics, crash reporting, remote configuration, and in-app purchases, and Crazy Steps uses Meta to measure its own ads on Facebook and Instagram. Those services may collect device, usage, advertising, and diagnostic data as described below. Some games offer an optional one-time purchase to remove ads; Google Play handles the payment.</p>
 
     <p>This Privacy Policy explains how Omri Bar-Oz ("we," "us," or "our") handles information in mobile games that link to this policy. It currently applies to <strong>Crazy Blocks</strong>, <strong>Crazy Steps</strong>, and <strong>Crazy Sort</strong> and will apply to future games only when their store listing or in-game privacy screen links here. If a game uses materially different data practices, we will update this policy or provide a game-specific notice.</p>
 
@@ -78,7 +78,17 @@
 
     <h2>2. Information stored on your device</h2>
     <p>Our games may store progress, high scores, settings, tutorial state, daily-challenge state, ad frequency information, reward state, purchase ownership, and consent-related state locally on your device. We do not receive this local game data unless a specific item is included in an analytics or crash event described below. Local data remains until you clear the app's storage or uninstall the app, subject to any backup or restore feature provided by your device or app store.</p>
-    <p>Our games do not currently offer user accounts, cloud saves, chat, or collection of names, email addresses, contacts, photos, precise location, or user-created content.</p>
+    <p>Our games can always be played as a guest. Apart from the optional sign-in described below, they do not offer user accounts, cloud saves, or chat, and do not collect email addresses, contacts, photos, precise location, or user-created content.</p>
+    <h2>2a. Optional sign-in and leaderboards</h2>
+    <p>Some games offer an optional <strong>Sign in with Google</strong> so you can choose a public name and appear on online leaderboards. You can skip it and keep playing as a guest; guests can still view leaderboards. The games that offer sign-in are: <strong>[GAME NAMES]</strong>.</p>
+    <p>If you sign in, we use <strong>Firebase Authentication</strong> and <strong>Cloud Firestore</strong>, provided by Google LLC, to store:</p>
+    <ul>
+      <li><strong>Your Google account email address and a Firebase user ID.</strong> Used only to identify your account and to handle support and deletion requests. Your email address is never shown to other players.</li>
+      <li><strong>The display name you choose</strong>, with a number we add so names do not have to be unique (for example, Maya#1234). Your name and number are visible to all players of that game.</li>
+      <li><strong>Your best scores</strong> on each leaderboard, with the time each was achieved and the app version. Leaderboard entries, including your name, are visible to all players of that game.</li>
+      <li><strong>Reports you file</strong> about another player's name, so we can review them.</li>
+    </ul>
+    <p>Because these games share one sign-in system, signing in to more than one of them uses the same Google identity, but each game keeps its own name and leaderboards. We may hide a name or remove scores that break our rules, for example offensive names.</p>
     <p><strong>Purchases.</strong> Crazy Steps and Crazy Sort offer an optional one-time <strong>Remove Ads</strong> purchase through Google Play. Google Play processes the payment under its own terms; we never receive your payment card or billing details. The game learns from Google Play whether you own the purchase, keeps that answer on your device so ads stay off while offline, and can restore it on a new install through Google Play. Crazy Blocks does not offer purchases.</p>
 
     <h2>3. Information collected by Google and Meta services</h2>
@@ -110,6 +120,7 @@
 
     <h2>7. Retention and deletion</h2>
     <p>Local game data remains as described in Section 2. We retain Analytics event-level data for no longer than 14 months under our configured retention settings; aggregated, de-identified reports may remain longer. Firebase Crashlytics generally retains crash reports and associated installation identifiers for 90 days before removal begins. Advertising and consent records are retained by Google, and ad-measurement records by Meta, under their applicable terms, settings, and legal obligations. We may retain limited information longer when reasonably necessary for security, fraud prevention, legal compliance, or to establish or defend legal claims.</p>
+    <p><strong>Sign-in and leaderboard data</strong> (Section 2a) is kept until you delete your account. You can delete it at any time in the game (Account, then Delete account), which removes your name, scores, and reports in every game and deletes your sign-in record. If you no longer have the game, request deletion on our <a href="account-deletion.html">account deletion page</a>. Your on-device progress is not affected either way.</p>
     <p>We review the data we control and delete or de-identify it when it is no longer needed for the purposes above. For a deletion request, email us with the game name and any information you can safely provide to help locate the record. Do not send sensitive personal information.</p>
 
     <h2>8. Security and international processing</h2>
