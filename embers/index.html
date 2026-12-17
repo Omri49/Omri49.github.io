@@ -38,6 +38,8 @@
   #prompt kbd { background: #eee; color: #111; border-radius: 4px; padding: 0 6px; margin-right: 6px; font-weight: 700; text-shadow: none; }
   #home { top: 12px; left: 50%; transform: translateX(-50%); font-size: 15px; background: rgba(10,10,14,.55); border-radius: 14px; padding: 3px 12px; display: none; }
   #homeArrow { display: inline-block; color: #ffd27a; font-weight: 700; }
+  #tip { display: none; background: rgba(10,10,14,.82); border-radius: 8px; padding: 6px 10px; font-size: 13px; line-height: 1.5; white-space: pre-line; max-width: 300px; }
+  #chat { position: absolute; left: 50%; bottom: 100px; transform: translateX(-50%); width: 340px; display: none; padding: 8px 12px; border-radius: 18px; border: 0; background: rgba(10,10,14,.85); color: #eee; font-size: 14px; outline: none; }
   #cross { left: 50%; top: 50%; width: 5px; height: 5px; margin: -2px 0 0 -2px; border-radius: 50%; background: rgba(255,255,255,.85); box-shadow: 0 0 3px #000; }
   #vignette { inset: 0; box-shadow: inset 0 0 160px rgba(160,20,20,.55); opacity: 0; transition: opacity .8s; }
   #dead { inset: 0; display: none; align-items: center; justify-content: center; font-size: 34px; color: #e55; background: rgba(60,0,0,.35); }
@@ -82,6 +84,8 @@
 <div id="toast" class="hud"></div>
 <div id="prompt" class="hud"></div>
 <div id="cross" class="hud"></div>
+<div id="tip" class="hud"></div>
+<input id="chat" maxlength="80" placeholder="Say something… (Enter to send, Esc to cancel)" autocomplete="off">
 <div id="home" class="hud"><span id="homeArrow">⬆</span> 🏠 <span id="homeDist"></span></div>
 <div id="dead" class="hud">You were overrun…</div>
 <div id="controls" class="hud">
@@ -89,7 +93,8 @@
   <b>Drag mouse</b> or <kbd>← →</kbd> look around<br>
   <b>Click</b> spear · <b>Right click</b> shoot arrow<br>
   <kbd>E</kbd> gather / use a station · <kbd>Esc</kbd> stand up<br>
-  <kbd>M</kbd> mute sound<br>
+  <kbd>Enter</kbd> chat · <kbd>C</kbd> sit by the fire · <kbd>M</kbd> mute<br>
+  <b>Hover</b> anything in camp to see who made it<br>
   <small>Hold <kbd>Tab</kbd> to see this again</small>
 </div>
 <div id="mini"><div id="miniTitle"></div><div id="miniInfo"></div><div id="miniBtns"></div><canvas id="miniCanvas" width="420" height="200"></canvas><div id="miniHint"></div></div>

@@ -85,7 +85,27 @@ function makeClay() {
   const lump = new THREE.Mesh(new THREE.DodecahedronGeometry(0.45, 0), mat(0xb8653a)); lump.position.y = 0.35; g.add(lump);
   g.userData.crown = lump; return g;
 }
+function makeFlowers() {
+  const g = new THREE.Group();
+  const tuft = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.6, 0.08, 8), mat(0x4f8a3a)); tuft.position.y = 0.04; g.add(tuft);
+  const heads = new THREE.Group(); const cols = [0xf2d43a, 0xe85a8a, 0xffffff, 0xb07ae8, 0xff8a3a];
+  for (let i = 0; i < 7; i++) {
+    const a = i * 0.9, r = 0.12 + (i % 3) * 0.12;
+    const stem = box(0.03, 0.36, 0.03, mat(0x3d7a2e)); stem.position.set(Math.cos(a) * r, 0.2, Math.sin(a) * r); heads.add(stem);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.08, 6, 4), mat(cols[i % 5])); head.position.set(Math.cos(a) * r, 0.4, Math.sin(a) * r); heads.add(head);
+  }
+  g.add(heads); g.userData.crown = heads; return g;
+}
+function makeHerbs() {
+  const g = new THREE.Group();
+  const tuft = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.55, 0.08, 8), mat(0x4a7a33)); tuft.position.y = 0.04; g.add(tuft);
+  const leaves = new THREE.Group();
+  for (let i = 0; i < 9; i++) { const l = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.5, 4), mat(i % 2 ? 0x8fd16a : 0x6fb84e)); const a = i * 0.7; l.position.set(Math.cos(a) * 0.2, 0.3, Math.sin(a) * 0.2); l.rotation.set(Math.sin(a) * 0.4, 0, Math.cos(a) * 0.4); leaves.add(l); }
+  g.add(leaves); g.userData.crown = leaves; return g;
+}
 const RES_DEF = {
+  flowers: { make: makeFlowers, hits: 1, gives: 'flowers', amt: 2, regrow: 40, verb: 'Pick flowers' },
+  herbs: { make: makeHerbs, hits: 1, gives: 'herbs', amt: 2, regrow: 45, verb: 'Gather herbs' },
   tree: { make: makeTree, hits: 4, gives: 'wood', amt: 2, regrow: 60, verb: 'Chop tree' },
   bush: { make: makeBush, hits: 1, gives: 'berries', amt: 3, regrow: 35, verb: 'Pick berries' },
   clay: { make: makeClay, hits: 3, gives: 'clay', amt: 2, regrow: 45, verb: 'Dig clay' },
@@ -97,6 +117,8 @@ function addRes(type, x, z) {
 for (let i = 0; i < 150; i++) addRes('tree', ...placeRing(23, 100));
 for (let i = 0; i < 40; i++) addRes('bush', ...placeRing(19, 55));
 for (let i = 0; i < 14; i++) addRes('clay', ...placeRing(24, 45, 2.0, 2.9)); // a clay bank to the north-west
+for (let i = 0; i < 30; i++) addRes('flowers', ...placeRing(19, 50)); // meadows
+for (let i = 0; i < 24; i++) addRes('herbs', ...placeRing(22, 60));
 const pond = new THREE.Mesh(new THREE.CircleGeometry(7, 24), mat(0x3a6d8c, { roughness: 0.2 }));
 pond.rotation.x = -Math.PI / 2; pond.position.set(Math.cos(2.45) * 34, 0.03, Math.sin(2.45) * 34); scene.add(pond);
 
@@ -206,7 +228,8 @@ const vidx = (dims, ix, iy, iz) => (iz * dims[1] + iy) * dims[0] + ix;
 function voxelPos(dims, ix, iy, iz, out) { return out.set((ix - (dims[0] - 1) / 2) * VS, iy * VS + VS / 2, (iz - (dims[2] - 1) / 2) * VS); }
 const voxGeo = new THREE.BoxGeometry(VS * 0.98, VS * 0.98, VS * 0.98);
 
-let crafts = { pots: [], statues: [] }; let craftsVer = 0;
+let crafts = { pots: [], statues: [], tables: [] }; let craftsVer = 0; let potCounter = 0;
+const CAPS = { pots: 18, statues: 10, tables: 8 };
 function statueMesh(st) {
   const def = CARVE[st.kind]; const d = def.dims;
   const count = [...st.bits].filter((c) => c === '1').length;
@@ -219,39 +242,79 @@ function statueMesh(st) {
   im.count = k;
   const g = new THREE.Group(); const ped = box(1.3, 0.4, 1.3, mat(0x777770)); ped.position.y = 0.2; g.add(ped);
   im.scale.setScalar(2.6); im.position.y = 0.4; g.add(im);
-  const lbl = labelSprite(`${def.label.split(' ')[0]} · ${st.by}`, '#ffd27a'); lbl.position.y = 0.4 + d[1] * VS * 2.6 + 0.5; lbl.scale.set(2, 0.5, 1); g.add(lbl);
   return g;
 }
 
 const deco = new THREE.Group(); scene.add(deco);
-let decoKey = '';
+let decoKey = '', potSpots = [], hoverables = [];
+// fixed slots so the camp grows in a planned way, mirrored left/right as it fills
+const mirror = (i, n) => (i % 2 ? n - 1 - Math.floor(i / 2) : Math.floor(i / 2));
+function ringSlot(i, n, r, gap) { const a = Math.PI / 2 + gap + mirror(i, n) * (Math.PI * 2 - 2 * gap) / (n - 1); return [Math.cos(a) * r, Math.sin(a) * r]; }
+const avenueSlot = (i) => [i % 2 ? 1.7 : -1.7, 3 + Math.floor(i / 2) * 0.95]; // flower pots line the path to the gate
+const pctStr = (q) => (q != null ? ` · ${Math.round(q * 100)}%` : '');
+function plantMesh(pl, topR) {
+  const g = new THREE.Group(); g.position.y = POT_H - 0.02;
+  if (pl.kind === 'flowers') {
+    const cols = [0xf2d43a, 0xe85a8a, 0xffffff, 0xb07ae8, 0xff8a3a]; const c0 = pl.color % cols.length;
+    for (let i = 0; i < 6; i++) {
+      const a = i * 1.05, r = topR * 0.45 * ((i % 2) + 0.4);
+      const stem = box(0.025, 0.4, 0.025, mat(0x3d7a2e)); stem.position.set(Math.cos(a) * r, 0.2, Math.sin(a) * r); g.add(stem);
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.075, 6, 4), mat(cols[(c0 + (i % 3 === 0 ? 1 : 0)) % cols.length])); head.position.set(Math.cos(a) * r, 0.42, Math.sin(a) * r); g.add(head);
+    }
+  } else {
+    for (let i = 0; i < 9; i++) { const l = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.38, 4), mat(i % 2 ? 0x8fd16a : 0x6fb84e)); const a = i * 0.7; l.position.set(Math.cos(a) * topR * 0.4, 0.17, Math.sin(a) * topR * 0.4); l.rotation.set(Math.sin(a) * 0.35, 0, Math.cos(a) * 0.35); g.add(l); }
+  }
+  g.userData.t0 = pl.t0; return g;
+}
+const growing = [];
 function rebuildDeco(S) {
   const R = wallR(S); rebuildWall(R);
-  const key = [S.level, Math.min(S.tables, 12), craftsVer].join(',');
+  const key = [S.level, craftsVer].join(',');
   if (key === decoKey) return; decoKey = key;
-  deco.clear();
+  deco.clear(); potSpots = []; hoverables = []; growing.length = 0;
   const huts = Math.min(1 + S.level * 2, 16);
   for (let i = 0; i < huts; i++) {
-    const a = 0.6 + i * (Math.PI * 2 / Math.max(huts, 6)) * 0.95, r = R - 3.2;
-    const h = new THREE.Group(); h.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+    const [x, z] = ringSlot(i, 16, R - 3.2, 0.45);
+    const h = new THREE.Group(); h.position.set(x, 0, z);
     const b = box(2.2, 1.6, 2.2, mat(0x8d6e4a)); b.position.y = 0.8; h.add(b);
     const roof = new THREE.Mesh(new THREE.ConeGeometry(1.9, 1.3, 4), mat(0x5b3d2a)); roof.position.y = 2.2; roof.rotation.y = Math.PI / 4; h.add(roof);
     h.lookAt(0, 0, 0); deco.add(h);
   }
-  crafts.pots.slice(-18).forEach((pt, i) => {
-    const p = new THREE.Mesh(potGeo(pt.p), mat([0xb0704a, 0xc98a5a, 0x9c5a3a][i % 3], { side: THREE.DoubleSide })); p.castShadow = true;
-    p.position.set(-3 + (i % 6) * 1.2, 0, -6.6 + Math.floor(i / 6) * 1.0); deco.add(p);
+  crafts.pots.forEach((pt, i) => {
+    const [x, z] = avenueSlot(i);
+    const g = new THREE.Group(); g.position.set(x, 0, z); g.scale.setScalar(1.35);
+    const p = new THREE.Mesh(potGeo(pt.p), mat([0xb0704a, 0xc98a5a, 0x9c5a3a][i % 3], { side: THREE.DoubleSide })); p.castShadow = true; g.add(p);
+    if (pt.plant) { const pm = plantMesh(pt.plant, pt.p[POT_N - 1]); g.add(pm); if (pm.userData.t0) growing.push(pm); }
+    const name = (pt.shape || 'pot').replace(/^./, (c) => c.toUpperCase());
+    g.userData.tip = () => `🏺 ${name} · made by ${pt.by}${pctStr(pt.q)}\n` + (pt.plant ? (pt.plant.kind === 'flowers' ? `🌼 Flowers planted by ${pt.plant.by}` : `🌿 Herbs planted by ${pt.plant.by}`) : 'Empty — plant 🌼 or 🌿 from the wild');
+    deco.add(g); hoverables.push(g); potSpots.push({ x, z, pot: pt });
   });
-  for (let i = 0; i < Math.min(S.tables, 12); i++) {
-    const a = i * (Math.PI * 2 / 12) + 0.25; const t = new THREE.Group(); t.position.set(Math.cos(a) * 3.6, 0, Math.sin(a) * 3.6);
+  crafts.tables.forEach((tb, i) => {
+    const [x, z] = ringSlot(i, 8, 3.6, 0.6); const t = new THREE.Group(); t.position.set(x, 0, z);
     const top = box(1.4, 0.12, 0.8, mat(0xa47c4c)); top.position.y = 0.75; t.add(top);
     for (const [lx, lz] of [[-0.6, -0.3], [0.6, -0.3], [-0.6, 0.3], [0.6, 0.3]]) { const l = box(0.1, 0.7, 0.1, mat(0x6b4d2c)); l.position.set(lx, 0.35, lz); t.add(l); }
-    t.rotation.y = -a; deco.add(t);
-  }
-  crafts.statues.forEach((st, i) => {
-    const g = statueMesh(st); const a = 1.2 + i * 0.75, r = 6;
-    g.position.set(Math.cos(a) * r, 0, Math.sin(a) * r); g.lookAt(0, 0, 0); deco.add(g);
+    t.lookAt(0, 0, 0); t.userData.tip = () => `🪑 Table · built by ${tb.by}${pctStr(tb.q)}`; deco.add(t); hoverables.push(t);
   });
+  crafts.statues.forEach((st, i) => {
+    const g = statueMesh(st); const [x, z] = ringSlot(i, 10, 6.2, 0.55);
+    g.position.set(x, 0, z); g.lookAt(0, 0, 0);
+    g.userData.tip = () => `${CARVE[st.kind].icon} ${CARVE[st.kind].label} · carved by ${st.by}${pctStr(st.q)}`;
+    deco.add(g); hoverables.push(g);
+  });
+}
+// hover anything someone made to see who made it
+let hoverT = 0;
+function tickHover(dt) {
+  hoverT -= dt; if (hoverT > 0) return; hoverT = 0.08;
+  const tip = $('tip');
+  if (!started || me.busy || drag) { tip.style.display = 'none'; return; }
+  ray.setFromCamera(locked() ? new THREE.Vector2(0, 0) : mouseNDC, camera); ray.far = 30;
+  const hit = ray.intersectObjects(hoverables, true)[0];
+  let o = hit?.object; while (o && !o.userData.tip) o = o.parent;
+  if (!o) { tip.style.display = 'none'; return; }
+  tip.textContent = o.userData.tip(); tip.style.display = 'block';
+  const sx = locked() ? innerWidth / 2 : (mouseNDC.x + 1) / 2 * innerWidth, sy = locked() ? innerHeight / 2 : (1 - mouseNDC.y) / 2 * innerHeight;
+  tip.style.left = sx + 16 + 'px'; tip.style.top = sy + 12 + 'px';
 }
 
 // ---------- characters ----------
@@ -320,11 +383,13 @@ function sfx(k, v = 1) {
   } catch {}
 }
 
+function sitPose(g, sit) { if (sit) { g.userData.legs.forEach((l) => (l.rotation.x = -1.5)); } }
 // ---------- local player ----------
-const me = { name: '', color: COLORS[0], x: 0, z: 2, r: 0, yaw: Math.PI, pitch: 0.35, hp: 100, inv: { wood: 0, berries: 0, clay: 0, scrap: 0 }, swing: 9, swingCd: 0, hurtCd: 0, lastHurt: -99, dead: 0, busy: null, mesh: null };
+const emptyInv = () => ({ wood: 0, berries: 0, clay: 0, scrap: 0, flowers: 0, herbs: 0 });
+const me = { name: '', color: COLORS[0], x: 0, z: 2, r: 0, yaw: Math.PI, pitch: 0.35, hp: 100, inv: emptyInv(), sit: false, swing: 9, swingCd: 0, hurtCd: 0, lastHurt: -99, dead: 0, busy: null, mesh: null };
 
 // ---------- shared settlement state (authoritative on host) ----------
-const freshState = () => ({ day: 1, time: 0.2, food: 30, foodCap: 60, morale: 10, arms: 0, arrows: 0, tables: 0, pots: 0, statues: 0, forged: 0, kills: 0, level: 1, exWood: 0, exScrap: 0 });
+const freshState = () => ({ herbs: 0, flowers: 0, day: 1, time: 0.2, food: 30, foodCap: 60, morale: 10, arms: 0, arrows: 0, tables: 0, pots: 0, statues: 0, forged: 0, kills: 0, level: 1, exWood: 0, exScrap: 0 });
 let S = freshState();
 const zombies = new Map();      // id -> {id,x,z,hp,max,tx,tz,mesh,wander,hitFlash}
 let zid = 0;
@@ -332,7 +397,7 @@ let zid = 0;
 // ---------- networking ----------
 let room = null, hostId = selfId;
 const peers = new Map();       // id -> {name,color,x,z,r,hp,swing,mesh,tx,tz}
-let sendP, sendW, sendAct, sendFeed, sendEv;
+let sendP, sendW, sendAct, sendFeed, sendEv, sendChat;
 const amHost = () => hostId === selfId;
 // the host is whoever has been here longest, so newcomers never reset the settlement
 let joinedAt = 0;
@@ -350,6 +415,8 @@ function startNet(roomName) {
   [sendAct, getAct] = room.makeAction('act');
   [sendFeed, getFeed] = room.makeAction('feed');
   [sendEv, getEv] = room.makeAction('ev');
+  let getChat; [sendChat, getChat] = room.makeAction('chat');
+  getChat((t, id) => { const p = peers.get(id); t = String(t).slice(0, 80); if (p?.mesh) showBubble(p.mesh, t); pushFeed(`💬 ${p?.name || '?'}: ${t}`); });
   room.onPeerJoin((id) => {
     if (!peers.has(id)) peers.set(id, { name: '…', color: '#fff', x: 0, z: 0, tx: 0, tz: 0, r: 0, hp: 100, swing: 9 });
     electHost();
@@ -363,7 +430,7 @@ function startNet(roomName) {
       p.mesh = makeChar(d.c); p.mesh.add(labelSprite(d.n, d.c)); p.x = d.x; p.z = d.z;
     }
     const newJ = p.j !== d.j;
-    Object.assign(p, { name: d.n, color: d.c, tx: d.x, tz: d.z, r: d.r, hp: d.hp, swing: d.s ? 0 : p.swing, dead: d.dead, busy: d.b, j: d.j });
+    Object.assign(p, { name: d.n, color: d.c, tx: d.x, tz: d.z, r: d.r, hp: d.hp, swing: d.s ? 0 : p.swing, dead: d.dead, busy: d.b, j: d.j, sit: d.st });
     if (newJ) { const was = amHost(); electHost(); if (was && amHost()) { broadcastWorld(); sendEv({ k: 'allcrafts', crafts }, id); } }
   });
   getW((d, id) => {
@@ -393,8 +460,10 @@ function handleEv(ev) {
     me.inv.scrap = Math.min(CARRY, me.inv.scrap + got);
     toast(`+${got} scrap`);
   } else if (ev.k === 'craft') {
-    const list = crafts[ev.list]; list.push(ev.item); if (list.length > (ev.list === 'pots' ? 18 : 10)) list.shift(); craftsVer++;
-  } else if (ev.k === 'allcrafts') { crafts = ev.crafts; craftsVer++; }
+    const list = (crafts[ev.list] ||= []); list.push(ev.item); if (list.length > CAPS[ev.list]) list.shift(); craftsVer++;
+  } else if (ev.k === 'plant') {
+    const pot = crafts.pots.find((x) => x.id === ev.id); if (pot) { pot.plant = { ...ev.plant, t0: now() }; craftsVer++; }
+  } else if (ev.k === 'allcrafts') { crafts = { pots: [], statues: [], tables: [], ...ev.crafts }; craftsVer++; }
 }
 
 // ---------- host simulation ----------
@@ -412,11 +481,18 @@ function hostAct(d, from) {
     feedAll(`🫐 ${who} stored berries (+${Math.round(S.food - before)} food)`);
   } else if (d.k === 'pot') {
     S.pots++; S.foodCap += Math.round(6 + q * 8); S.morale += 1 + q * 2;
-    evAll({ k: 'craft', list: 'pots', item: { p: d.prof, by: who } });
+    evAll({ k: 'craft', list: 'pots', item: { id: selfId.slice(0, 4) + '-' + potCounter++, p: d.prof, by: who, q, shape: d.shape } });
     feedAll(`🏺 ${who} made a pot · ${pct}%`);
   } else if (d.k === 'table') {
     S.tables++; S.morale += 2 + q * 4;
+    evAll({ k: 'craft', list: 'tables', item: { by: who, q } });
     feedAll(`🪑 ${who} built a table · ${pct}%`);
+  } else if (d.k === 'plant') {
+    const pot = crafts.pots.find((x) => x.id === d.id); if (!pot || pot.plant) return;
+    const flowers = d.kind === 'flowers';
+    if (flowers) { S.flowers++; S.morale += 3; } else S.herbs++;
+    evAll({ k: 'plant', id: d.id, plant: { kind: flowers ? 'flowers' : 'herbs', by: who, color: d.color | 0 } });
+    feedAll(flowers ? `🌼 ${who} planted flowers in ${pot.by}'s ${pot.shape || 'pot'}` : `🌿 ${who} planted herbs — the camp heals faster`);
   } else if (d.k === 'forge') {
     S.forged++; S.arms += 0.5 + q * 0.8;
     feedAll(`⚒️ ${who} forged spearheads · ${pct}%`);
@@ -425,7 +501,7 @@ function hostAct(d, from) {
     else {
       S.statues++; S.morale += 2 + q * 5;
       evAll({ k: 'craft', list: 'statues', item: { kind: d.kind, bits: d.bits, by: who, q } });
-      feedAll(`🗿 ${who} carved a ${CARVE[d.kind].label.split(' ')[0].toLowerCase()} · ${pct}%`);
+      feedAll(`🗿 ${who} carved ${d.kind === 'owl' ? 'an' : 'a'} ${CARVE[d.kind].label.split(' ')[0].toLowerCase()} · ${pct}%`);
     }
   } else if (d.k === 'build') {
     const need = expandNeed(S.level);
@@ -500,7 +576,7 @@ setInterval(() => { // timer, not rAF, so the host keeps simulating in a backgro
   if (amHost()) { hostSim(dt); if (t - lastBroadcast > 100) { lastBroadcast = t; broadcastWorld(); } }
   if (sendP && t - lastSendP > 100) {
     lastSendP = t;
-    sendP({ n: me.name, c: me.color, x: Math.round(me.x * 100) / 100, z: Math.round(me.z * 100) / 100, r: Math.round(me.r * 100) / 100, hp: Math.round(me.hp), s: me.swing < 0.15, dead: me.dead > 0, b: !!me.busy, j: joinedAt });
+    sendP({ n: me.name, c: me.color, x: Math.round(me.x * 100) / 100, z: Math.round(me.z * 100) / 100, r: Math.round(me.r * 100) / 100, hp: Math.round(me.hp), s: me.swing < 0.15, dead: me.dead > 0, b: !!me.busy, j: joinedAt, st: me.sit });
   }
 }, 50);
 
@@ -515,6 +591,8 @@ addEventListener('keydown', (e) => {
   keys.add(e.code);
   if (!started) return;
   if (me.busy) { if (e.code === 'Escape') endBusy(false); else me.busy.key?.(e); return; }
+  if (e.code === 'Enter') { e.preventDefault(); openChat(); return; }
+  if (e.code === 'KeyC' && !e.repeat) me.sit = !me.sit;
   if (e.code === 'KeyE' && !e.repeat) interact();
   if (e.code === 'Space') { e.preventDefault(); attack(); }
   if (e.code === 'Tab') { e.preventDefault(); $('controls').style.display = 'block'; }
@@ -581,6 +659,7 @@ function nearest() {
   let best = null, bd = 2.8;
   for (const r of resources) { const d = Math.hypot(r.x - me.x, r.z - me.z) - (r.type === 'tree' ? 0.4 : 0.6); if (d < bd) { bd = d; best = { kind: 'res', r }; } }
   for (const s of stations) { const d = Math.hypot(s.x - me.x, s.z - me.z) - (s.id === 'store' ? 2.2 : 1.4); if (d < bd) { bd = d; best = { kind: 'st', s }; } }
+  if (me.inv.flowers || me.inv.herbs) for (const sp of potSpots) { if (sp.pot.plant) continue; const d = Math.hypot(sp.x - me.x, sp.z - me.z) - 0.6; if (d < bd) { bd = d; best = { kind: 'pot', sp }; } }
   return best;
 }
 const needStr = (n) => Object.entries(n).map(([k, v]) => `${v} ${k}`).join(' + ');
@@ -592,11 +671,12 @@ const RECIPES = {
   forge: { need: { scrap: 2, wood: 1 }, title: 'Forge spearheads' },
 };
 // short prompts: '[E] ' marks an action you can take right now
-const ICON = { wood: '🪵', clay: '🟤', scrap: '🔩', berries: '🫐' };
+const ICON = { wood: '🪵', clay: '🟤', berries: '🫐', flowers: '🌼', herbs: '🌿', scrap: '🔩' };
 const costStr = (n) => Object.entries(n).map(([k, v]) => `${v}${ICON[k]}`).join(' ');
 function promptText(t) {
   if (!t) return '';
   if (t.kind === 'res') { const r = t.r, def = RES_DEF[r.type]; if (now() < r.readyAt) return ''; return `[E] ${def.verb}`; }
+  if (t.kind === 'pot') return `[E] Plant ${me.inv.flowers ? '🌼' : '🌿'} in ${t.sp.pot.by}'s ${t.sp.pot.shape || 'pot'}`;
   const s = t.s;
   if (s.id === 'store') return me.inv.berries ? '[E] Store berries' : 'Storehouse · bring 🫐';
   if (s.id === 'carve') return me.inv.wood >= 2 ? '[E] Carve' : 'Carving · bring 🪵';
@@ -607,11 +687,15 @@ function promptText(t) {
 function interact() {
   if (!started || me.dead) return;
   const t = nearest(); if (!t) return;
+  if (t.kind === 'pot') {
+    const kind = me.inv.flowers ? 'flowers' : 'herbs'; me.inv[kind]--;
+    toHost({ k: 'plant', id: t.sp.pot.id, kind, color: Math.floor(Math.random() * 5) }); sfx('craft'); return;
+  }
   if (t.kind === 'res') {
     const r = t.r, def = RES_DEF[r.type];
     if (now() < r.readyAt) return;
     if (me.inv[def.gives] >= CARRY) return toast(`Can't carry more ${def.gives}`);
-    r.hits++; r.shake = 0.3; me.swing = 0; sfx(r.type === 'tree' ? 'chop' : r.type === 'bush' ? 'pick' : 'dig');
+    r.hits++; r.shake = 0.3; me.swing = 0; sfx(r.type === 'tree' ? 'chop' : r.type === 'clay' ? 'dig' : 'pick');
     if (r.hits >= def.hits) {
       r.hits = 0; r.readyAt = now() + def.regrow; r.mesh.userData.crown.visible = false;
       me.inv[def.gives] = Math.min(CARRY, me.inv[def.gives] + def.amt); toast(`+${def.amt} ${def.gives}`);
@@ -702,7 +786,7 @@ function startPottery(s) {
   g.finish = () => {
     const q = score(); pay(RECIPES.pottery.need);
     if (q < 0.15) toast('It collapsed…');
-    else { toHost({ k: 'pot', q, prof: prof.map((r) => Math.round(r * 100) / 100) }); sfx('craft'); }
+    else { toHost({ k: 'pot', q, shape, prof: prof.map((r) => Math.round(r * 100) / 100) }); sfx('craft'); }
   };
   g.cleanup = () => { scene.remove(clay, ghost, hand); clay.geometry.dispose(); s.lump.visible = true; };
   beginBusy(g);
@@ -813,6 +897,29 @@ function startHammer(s, rc) {
   beginBusy(g);
 }
 
+// ---------- chat bubbles ----------
+function showBubble(mesh, text) {
+  if (mesh.userData.bubble) mesh.remove(mesh.userData.bubble);
+  const c = document.createElement('canvas'); c.width = 512; c.height = 112; const x = c.getContext('2d');
+  x.font = '28px system-ui'; const words = text.split(' '); const lines = ['']; for (const w of words) { const t = (lines.at(-1) + ' ' + w).trim(); if (x.measureText(t).width > 470 && lines.at(-1)) lines.push(w); else lines[lines.length - 1] = t; }
+  const ls = lines.slice(0, 2); const wMax = Math.max(...ls.map((l) => x.measureText(l).width)) + 30;
+  x.fillStyle = 'rgba(255,255,255,.92)'; x.beginPath(); x.roundRect(256 - wMax / 2, 4, wMax, ls.length * 36 + 16, 14); x.fill();
+  x.fillStyle = '#111'; x.textAlign = 'center'; ls.forEach((l, i) => x.fillText(l, 256, 38 + i * 36));
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false })); s.scale.set(3.4, 0.75, 1); s.position.y = 3.1; s.renderOrder = 20;
+  mesh.add(s); mesh.userData.bubble = s;
+  setTimeout(() => { if (mesh.userData.bubble === s) { mesh.remove(s); mesh.userData.bubble = null; } }, 6000);
+}
+function openChat() { const c = $('chat'); c.style.display = 'block'; c.focus(); keys.clear(); }
+function closeChat() { const c = $('chat'); c.value = ''; c.blur(); c.style.display = 'none'; }
+$('chat').addEventListener('keydown', (e) => {
+  e.stopPropagation();
+  if (e.code === 'Escape') return closeChat();
+  if (e.code !== 'Enter') return;
+  const t = $('chat').value.trim().slice(0, 80); closeChat(); if (!t) return;
+  showBubble(me.mesh, t); pushFeed(`💬 ${me.name}: ${t}`); sendChat?.(t);
+});
+const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
 // ---------- HUD ----------
 const feedLines = [];
 function pushFeed(msg) { if (!msg) return; feedLines.push({ msg, t: now() }); if (feedLines.length > 4) feedLines.shift(); }
@@ -820,7 +927,7 @@ let toastMsg = '', toastT = -9;
 function toast(m) { toastMsg = m; toastT = now(); }
 function hpRegen() {
   if (now() - me.lastHurt < 4) return 0;
-  let r = 0.5 + S.morale * 0.06; if (S.food <= 0) r *= 0.3; if (Math.hypot(me.x, me.z) < wallR(S)) r *= 2; return r;
+  let r = (0.5 + S.morale * 0.06) * (1 + 0.15 * Math.min(S.herbs || 0, 10)); if (S.food <= 0) r *= 0.3; if (Math.hypot(me.x, me.z) < wallR(S)) r *= 2; if (me.sit && Math.hypot(me.x, me.z) < 5) r *= 1.5; return r;
 }
 const setHTML = (id, h) => { const el = $(id); if (el._h !== h) { el._h = h; el.innerHTML = h; } };
 function hud() {
@@ -830,18 +937,18 @@ function hud() {
     <span class="chip">🍖 ${Math.round(S.food)}</span><span class="chip">😊 ${Math.round(S.morale)}</span><span class="chip">🏹 ${S.arrows}</span>
     <span class="chip">🏘️ ${S.level} <span class="mini-bar"><i style="width:${grow}%"></i></span></span>`);
   const list = [[selfId, me.name, me.color, me.busy], ...[...peers].filter(([, p]) => p.mesh).map(([id, p]) => [id, p.name, p.color, p.busy])];
-  setHTML('players', list.length > 1 ? list.map(([id, nm, c, b]) => `${b ? '🔨 ' : ''}${nm}${id === hostId ? ' 👑' : ''} <span style="color:${c}">●</span>`).join('<br>') : '<span style="opacity:.6">alone — 🔗 invite friends</span>');
+  setHTML('players', list.length > 1 ? list.map(([id, nm, c, b]) => `${b ? '🔨 ' : ''}${esc(nm)}${id === hostId ? ' 👑' : ''} <span style="color:${c}">●</span>`).join('<br>') : '<span style="opacity:.6">alone — 🔗 invite friends</span>');
   $('hp').firstChild.style.width = me.hp + '%';
   setHTML('slots', Object.entries(ICON).map(([k, ic]) => `<div class="slot${me.inv[k] ? '' : ' empty'}">${ic}<b>${me.inv[k]}</b></div>`).join(''));
   const outside = Math.hypot(me.x, me.z) > wallR(S);
   $('vignette').style.opacity = outside ? (night ? 0.9 : 0.45) : 0;
   $('home').style.display = outside && !me.busy ? 'block' : 'none';
   if (outside) { const rel = Math.atan2(-me.x, -me.z) - me.yaw; $('homeArrow').style.transform = `rotate(${-rel}rad)`; $('homeDist').textContent = Math.round(Math.hypot(me.x, me.z) - wallR(S)) + 'm'; }
-  setHTML('feed', feedLines.map((f) => `<div style="opacity:${clamp(1 - (now() - f.t - 7) / 2, 0, 1)}">${f.msg}</div>`).join(''));
+  setHTML('feed', feedLines.map((f) => `<div style="opacity:${clamp(1 - (now() - f.t - 7) / 2, 0, 1)}">${esc(f.msg)}</div>`).join(''));
   setHTML('toast', toastMsg); $('toast').style.opacity = now() - toastT < 1.6 ? 1 : 0;
   const pt = me.busy || me.dead ? '' : promptText(nearest());
   $('prompt').style.display = pt ? 'block' : 'none';
-  setHTML('prompt', pt.startsWith('[E] ') ? `<kbd>E</kbd>${pt.slice(4)}` : pt);
+  setHTML('prompt', pt.startsWith('[E] ') ? `<kbd>E</kbd>${esc(pt.slice(4))}` : esc(pt));
   $('cross').style.display = me.busy ? 'none' : 'block';
   $('hotbar').style.display = me.busy ? 'none' : 'flex';
 }
@@ -875,19 +982,20 @@ function frame(tNow) {
       if (keys.has('KeyD')) r += 1; if (keys.has('KeyA')) r -= 1;
       if (keys.has('ArrowLeft')) me.yaw += dt * 2.2; if (keys.has('ArrowRight')) me.yaw -= dt * 2.2;
       const l = Math.hypot(f, r); const moving = l > 0;
+      if (moving) me.sit = false;
       if (moving) { const sp = (keys.has('ShiftLeft') ? 8.5 : 5.5) * dt / l; me.x += (fx * f - fz * r) * sp; me.z += (fz * f + fx * r) * sp; }
       me.x = clamp(me.x, -110, 110); me.z = clamp(me.z, -110, 110);
       for (const res of resources) if (res.type === 'tree') { const dx = me.x - res.x, dz = me.z - res.z, d = Math.hypot(dx, dz); if (d < 0.8) { me.x = res.x + dx / d * 0.8; me.z = res.z + dz / d * 0.8; } }
       me.r = me.yaw;
-      animChar(me.mesh, moving, dt, me.swing / 0.3);
+      animChar(me.mesh, moving, dt, me.swing / 0.3); sitPose(me.mesh, me.sit);
     }
     me.swing += dt; me.swingCd -= dt;
-    me.mesh.position.set(me.x, 0, me.z); me.mesh.rotation.y = me.r; me.mesh.visible = me.dead <= 0 && !me.busy;
+    me.mesh.position.set(me.x, me.sit ? -0.42 : 0, me.z); me.mesh.rotation.y = me.r; me.mesh.visible = me.dead <= 0 && !me.busy;
     // the dead only reach you outside the walls
     me.hurtCd -= dt;
     if (!me.dead && me.hurtCd <= 0) for (const z of zombies.values()) if (Math.hypot(z.x - me.x, z.z - me.z) < 1.25) {
       me.hp -= 9; me.hurtCd = 0.7; me.lastHurt = now(); sfx('hurt');
-      if (me.hp <= 0) { me.hp = 0; me.dead = 4; me.inv = { wood: 0, berries: 0, clay: 0, scrap: 0 }; endBusy(false); feedAll(`☠️ ${me.name} was overrun`); }
+      if (me.hp <= 0) { me.hp = 0; me.dead = 4; me.inv = emptyInv(); me.sit = false; endBusy(false); feedAll(`☠️ ${me.name} was overrun`); }
       break;
     }
     if (!me.dead) me.hp = Math.min(100, me.hp + hpRegen() * dt);
@@ -913,8 +1021,8 @@ function frame(tNow) {
   for (const p of peers.values()) if (p.mesh) {
     const ox = p.x, oz = p.z; p.x = lerp(p.x, p.tx, 1 - Math.pow(0.0001, dt)); p.z = lerp(p.z, p.tz, 1 - Math.pow(0.0001, dt));
     p.swing = (p.swing ?? 9) + dt;
-    p.mesh.position.set(p.x, 0, p.z); p.mesh.rotation.y = p.r; p.mesh.visible = !p.dead;
-    animChar(p.mesh, Math.hypot(p.x - ox, p.z - oz) > dt * 0.5, dt, p.busy ? (tNow / 400) % 1 : p.swing / 0.3);
+    p.mesh.position.set(p.x, p.sit ? -0.42 : 0, p.z); p.mesh.rotation.y = p.r; p.mesh.visible = !p.dead;
+    animChar(p.mesh, Math.hypot(p.x - ox, p.z - oz) > dt * 0.5, dt, p.busy ? (tNow / 400) % 1 : p.swing / 0.3); sitPose(p.mesh, p.sit);
   }
   // zombies
   for (const z of zombies.values()) {
@@ -937,6 +1045,8 @@ function frame(tNow) {
   for (let i = chips.length - 1; i >= 0; i--) { const c = chips[i], u = c.userData; u.life -= dt; u.v.y -= 6 * dt; c.position.addScaledVector(u.v, dt); c.rotation.x += dt * 9; c.rotation.z += dt * 7; if (u.life <= 0 || c.position.y < 0) { scene.remove(c); chips.splice(i, 1); } }
   for (let i = flying.length - 1; i >= 0; i--) { const a = flying[i]; a.t += dt; a.m.position.lerpVectors(a.from, a.to, Math.min(1, a.t / a.dur)); if (a.t > a.dur + 0.5) { scene.remove(a.m); flying.splice(i, 1); } }
   rebuildDeco(S);
+  tickHover(dt);
+  for (const g of growing) g.scale.setScalar(Math.min(1, 0.15 + (now() - g.userData.t0) / 15));
   if (started) hud();
   renderer.render(scene, camera);
 }
