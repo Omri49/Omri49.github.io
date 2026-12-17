@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Embers — after the world burned</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #111; font-family: system-ui, sans-serif; color: #eee; user-select: none; }
+  canvas#game { display: block; }
+  .hud { position: absolute; pointer-events: none; text-shadow: 0 1px 3px rgba(0,0,0,.9); }
+
+  /* top-left: one compact row of settlement chips */
+  #top { top: 10px; left: 10px; display: flex; gap: 6px; font-size: 13px; }
+  .chip { background: rgba(10,10,14,.55); border-radius: 14px; padding: 4px 10px; display: flex; align-items: center; gap: 6px; }
+  .mini-bar { width: 46px; height: 5px; background: rgba(255,255,255,.2); border-radius: 3px; overflow: hidden; display: inline-block; }
+  .mini-bar i { display: block; height: 100%; background: #d8a24a; }
+
+  /* top-right: who's here */
+  #players { top: 10px; right: 10px; font-size: 12px; text-align: right; line-height: 1.6; }
+  #invite { position: absolute; top: 40px; left: 10px; pointer-events: auto; background: rgba(10,10,14,.55); color: #ddd; border: 0; border-radius: 14px; padding: 4px 10px; cursor: pointer; font-size: 12px; }
+
+  /* bottom-center: health + hotbar */
+  #hotbar { bottom: 14px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 5px; }
+  #hp { width: 230px; height: 6px; background: rgba(0,0,0,.5); border-radius: 3px; overflow: hidden; }
+  #hp i { display: block; height: 100%; background: #e04848; transition: width .2s; }
+  #slots { display: flex; gap: 6px; }
+  .slot { width: 52px; height: 44px; background: rgba(10,10,14,.55); border-radius: 8px; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 18px; }
+  .slot b { font-size: 11px; font-weight: 600; opacity: .9; }
+  .slot.empty { opacity: .45; }
+
+  /* bottom-left: short-lived feed */
+  #feed { bottom: 14px; left: 12px; width: 330px; font-size: 12.5px; line-height: 1.5; }
+  #feed div { transition: opacity .6s; }
+  #toast { left: 50%; bottom: 92px; transform: translateX(-50%); font-size: 14px; color: #ffd27a; transition: opacity .3s; }
+
+  #prompt { left: 50%; top: 60%; transform: translateX(-50%); font-size: 15px; display: none; }
+  #prompt kbd { background: #eee; color: #111; border-radius: 4px; padding: 0 6px; margin-right: 6px; font-weight: 700; text-shadow: none; }
+  #home { top: 12px; left: 50%; transform: translateX(-50%); font-size: 15px; background: rgba(10,10,14,.55); border-radius: 14px; padding: 3px 12px; display: none; }
+  #homeArrow { display: inline-block; color: #ffd27a; font-weight: 700; }
+  #cross { left: 50%; top: 50%; width: 5px; height: 5px; margin: -2px 0 0 -2px; border-radius: 50%; background: rgba(255,255,255,.85); box-shadow: 0 0 3px #000; }
+  #vignette { inset: 0; box-shadow: inset 0 0 160px rgba(160,20,20,.55); opacity: 0; transition: opacity .8s; }
+  #dead { inset: 0; display: none; align-items: center; justify-content: center; font-size: 34px; color: #e55; background: rgba(60,0,0,.35); }
+
+  /* controls card: shown at start, then on Tab */
+  #controls { left: 50%; top: 50%; transform: translate(-50%,-50%); background: rgba(10,10,14,.8); border-radius: 10px; padding: 14px 18px; font-size: 13px; line-height: 1.8; display: none; }
+  #controls kbd { background: #eee; color: #111; border-radius: 4px; padding: 0 5px; font-size: 12px; text-shadow: none; }
+
+  /* crafting panel */
+  #mini { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); background: rgba(10,10,14,.7); border-radius: 10px; padding: 8px 14px; display: none; text-align: center; }
+  #miniTitle { font-weight: 700; color: #ffd27a; font-size: 15px; }
+  #miniInfo { font-size: 13px; margin: 2px 0; }
+  #miniHint { font-size: 12px; color: #bbb; }
+  #miniCanvas { display: none; margin: 4px auto; }
+  #miniBtns button { display: block; width: 100%; margin: 4px 0; padding: 7px 12px; background: #3a3440; color: #eee; border: 0; border-radius: 6px; cursor: pointer; font-size: 14px; text-align: left; }
+  #miniBtns button:hover { background: #c9673a; }
+
+  #overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.55); }
+  #overlay.hidden { display: none; }
+  .card { background: #1d1c22; border: 1px solid #3a3940; border-radius: 12px; padding: 24px 28px; width: 400px; }
+  .card h1 { margin: 0 0 4px; font-size: 26px; color: #ffb25a; }
+  .card p { margin: 6px 0 14px; color: #bbb; font-size: 14px; line-height: 1.45; }
+  .card label { display: block; font-size: 12px; color: #aaa; margin-top: 10px; }
+  .card input { width: 100%; padding: 8px; margin-top: 4px; background: #111; color: #eee; border: 1px solid #444; border-radius: 6px; font-size: 15px; }
+  .card button { margin-top: 16px; width: 100%; padding: 10px; font-size: 16px; background: #c9673a; border: 0; border-radius: 6px; color: white; cursor: pointer; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "trystero": "https://esm.run/trystero@0.20"
+} }
+</script>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="vignette" class="hud"></div>
+<div id="top" class="hud"></div>
+<div id="players" class="hud"></div>
+<button id="invite" style="display:none">🔗 Invite</button>
+<div id="hotbar" class="hud"><div id="hp"><i></i></div><div id="slots"></div></div>
+<div id="feed" class="hud"></div>
+<div id="toast" class="hud"></div>
+<div id="prompt" class="hud"></div>
+<div id="cross" class="hud"></div>
+<div id="home" class="hud"><span id="homeArrow">⬆</span> 🏠 <span id="homeDist"></span></div>
+<div id="dead" class="hud">You were overrun…</div>
+<div id="controls" class="hud">
+  <kbd>W A S D</kbd> walk · <kbd>Shift</kbd> run<br>
+  <b>Drag mouse</b> or <kbd>← →</kbd> look around<br>
+  <b>Click</b> spear · <b>Right click</b> shoot arrow<br>
+  <kbd>E</kbd> gather / use a station · <kbd>Esc</kbd> stand up<br>
+  <kbd>M</kbd> mute sound<br>
+  <small>Hold <kbd>Tab</kbd> to see this again</small>
+</div>
+<div id="mini"><div id="miniTitle"></div><div id="miniInfo"></div><div id="miniBtns"></div><canvas id="miniCanvas" width="420" height="200"></canvas><div id="miniHint"></div></div>
+<div id="overlay">
+  <div class="card">
+    <h1>🔥 Embers</h1>
+    <p>The world burned down. What will <i>you</i> do?<br>
+    Hunt beyond the walls, or stay home making pots and carving statues.
+    Both make the settlement grow.</p>
+    <label>Your name<input id="name" maxlength="14"></label>
+    <label>Settlement (share it with friends)<input id="room" maxlength="24"></label>
+    <button id="join">Enter the settlement</button>
+  </div>
+</div>
+<script type="module" src="game.js"></script>
+</body>
+</html>
