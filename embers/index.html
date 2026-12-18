@@ -46,6 +46,11 @@
   #boss { top: 78px; left: 50%; transform: translateX(-50%); display: none; font-size: 20px; white-space: nowrap; }
   #boss span { display: inline-block; width: 220px; height: 9px; background: rgba(0,0,0,.6); border-radius: 5px; overflow: hidden; vertical-align: middle; }
   #boss i { display: block; height: 100%; background: #d8502e; transition: width .2s; }
+  #wishes { position: absolute; top: 74px; left: 10px; display: none; flex-direction: column; align-items: flex-start; gap: 5px; font-size: 12.5px; color: #ffe2ae; cursor: pointer; }
+  #notes { position: absolute; left: 50%; bottom: 120px; transform: translateX(-50%); display: none; gap: 5px; }
+  #notes button { width: 36px; height: 42px; border: 0; border-radius: 10px; padding: 0; color: rgba(0,0,0,.55); font-weight: 700; font-size: 13px; cursor: pointer; touch-action: none; }
+  #notes button:active { transform: translateY(3px); filter: brightness(1.25); }
+  #notes #instr { background: rgba(10,10,14,.6); font-size: 20px; margin-left: 4px; }
   #tip { display: none; background: rgba(10,10,14,.82); border-radius: 8px; padding: 6px 10px; font-size: 13px; line-height: 1.5; white-space: pre-line; max-width: 300px; }
   #chat { position: absolute; left: 50%; bottom: 100px; transform: translateX(-50%); width: 340px; display: none; padding: 8px 12px; border-radius: 18px; border: 0; background: rgba(10,10,14,.85); color: #eee; font-size: 14px; outline: none; }
   #cross { left: 50%; top: 50%; width: 5px; height: 5px; margin: -2px 0 0 -2px; border-radius: 50%; background: rgba(255,255,255,.85); box-shadow: 0 0 3px #000; }
@@ -89,7 +94,9 @@
   body.touch .chip { padding: 3px 8px; }
   body.touch #players { top: 40px; right: 66px; font-size: 12px; line-height: 1.35; }
   body.touch #invite { top: 68px !important; padding: 8px 12px; }
-  body.touch #feed { top: 126px; bottom: auto; width: 62%; font-size: 12px; }
+  body.touch #wishes { top: 104px; font-size: 12px; } body.touch #notes { bottom: 100px; gap: 4px; } body.touch #notes button { width: 34px; height: 56px; }
+  body.touch.cozy #bUse, body.touch.cozy #bHit, body.touch.cozy #bBow, body.touch.cozy #bPot, body.touch.cozy #stick { visibility: hidden; }
+  body.touch #feed { top: 162px; bottom: auto; width: 62%; font-size: 12px; }
   body.touch #home { top: 72px; font-size: 13px; } body.touch #boss { top: 98px; } body.touch #boss span { width: 150px; }
   body.touch #slots { gap: 4px; }
   body.touch .slot { width: 38px; height: 40px; font-size: 16px; }
@@ -101,7 +108,7 @@
   @media (max-height: 480px) {
     body.touch #stick, #pad #bUse { bottom: 28px; } #pad #bHit { bottom: 32px; } #pad #bBow { bottom: 98px; } #pad #bPot { bottom: 112px; } #pad #bLamp { bottom: 98px; }
     #pad #bChat { top: 48px; } #pad #bSit { top: 48px; right: 62px; } #pad #bMute { top: 48px; right: 112px; }
-    body.touch #invite { top: 40px !important; } body.touch #feed { top: 80px; width: 40%; } body.touch #home { top: 42px; } body.touch #boss { top: 72px; }
+    body.touch #invite { top: 40px !important; } body.touch #wishes { top: 74px; } body.touch #notes { bottom: 76px; } body.touch #notes button { height: 46px; } body.touch #feed { top: 132px; width: 40%; } body.touch #home { top: 42px; } body.touch #boss { top: 72px; }
     body.touch #players { top: 8px; right: 14px; max-height: 34px; overflow: hidden; }
   }
   #miniBtns button { display: block; width: 100%; margin: 4px 0; padding: 7px 12px; background: #3a3440; color: #eee; border: 0; border-radius: 6px; cursor: pointer; font-size: 14px; text-align: left; }
@@ -143,6 +150,8 @@
 <div id="tip" class="hud"></div>
 <input id="chat" maxlength="80" placeholder="Say something… (Enter to send, Esc to cancel)" autocomplete="off">
 <div id="home" class="hud"><span id="homeArrow">⬆</span> 🏠 <span id="homeDist"></span> &nbsp;<span id="ruinArrow">⬆</span> 🏚️ <span id="ruinDist"></span><span id="lostBox"> &nbsp;<span id="lostArrow">⬆</span> 📍 <span id="lostDist"></span></span></div>
+<div id="wishes"></div>
+<div id="notes"></div>
 <div id="boss" class="hud">👹 <span><i></i></span></div>
 <div id="dead" class="hud">You were overrun…</div>
 <div id="controls" class="hud">
@@ -176,6 +185,6 @@
     <button id="join">Enter the settlement</button>
   </div>
 </div>
-<script type="module" src="game.js?v=5"></script>
+<script type="module" src="game.js?v=6"></script>
 </body>
 </html>

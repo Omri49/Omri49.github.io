@@ -716,15 +716,110 @@ function simGear(dt, R) {
 }
 
 // ---------- comfort: the more different things a camp has, the better you rest ----------
-const comforts = () => [['🏺', crafts.pots.length], ['🎨', crafts.pots.some((x) => x.paint)], ['🌼', blooming('flowers')], ['🌿', blooming('herbs')], ['🪑', crafts.tables.length], ['🦉', crafts.statues.some((x) => x.kind === 'owl')], ['🍄', crafts.statues.some((x) => x.kind === 'mushroom')], ['🏆', crafts.trophies.length], ['📖', crafts.wall.length], ['🍖', S.food >= 40]];
+const comforts = () => [['🏺', crafts.pots.length], ['🎨', crafts.pots.some((x) => x.paint)], ['🌼', blooming('flowers')], ['🌿', blooming('herbs')], ['🪑', crafts.tables.length], ['🦉', crafts.statues.some((x) => x.kind === 'owl')], ['🍄', crafts.statues.some((x) => x.kind === 'mushroom')], ['🏆', crafts.trophies.length], ['📖', crafts.wall.length], ['🎶', S.songDay === S.day], ['🍖', S.food >= 40]];
 const comfort = () => comforts().filter(([, on]) => on).length;
 const REST_T = 8, atFire = () => Math.hypot(me.x, me.z) < 5.5, rested = () => (me.rested || 0) > now();
 function tickRest(dt) {
   if (!me.sit || me.dead || me.busy || !atFire()) { me.restT = 0; return; }
   const was = me.restT || 0; me.restT = was + dt; if (me.restT < REST_T) return;
   me.rested = now() + 60 + comfort() * 30; // topped up for as long as you stay
-  if (was < REST_T) { toast('✨ Rested · stronger, faster, heals quicker'); sfx('craft'); }
+  if (was < REST_T) { did('rest'); toast('✨ Rested · stronger, faster, heals quicker'); sfx('craft'); }
 }
+// ---------- music by the fire: a five-note scale, so anything anyone plays fits together ----------
+const SCALE = [220, 261.6, 293.7, 329.6, 392, 440, 523.3, 587.3];
+const INSTR = ['🪈', '🪕', '🥁'];
+const NOTE_COL = ['#ff7a5c', '#ffa64d', '#ffd24d', '#b8e05a', '#5ad6a0', '#5ab8f0', '#8f8cf5', '#e07ae0'];
+const isCozy = () => started && me.sit && !me.busy && !me.dead && atFire();
+let instr = 0; const rising = [], floaters = [];
+function sound(inst, i, v) {
+  if (muted || v <= 0.02) return;
+  try {
+    const f = SCALE[i];
+    if (inst === 0) { tone('sine', f * 2, f * 2, 0.75, 0.2 * v); tone('triangle', f * 2.005, f * 2, 0.5, 0.05 * v); noise(0.06, 'bandpass', 2400, 0.04 * v); }
+    else if (inst === 1) { tone('triangle', f, f, 1.1, 0.26 * v); tone('sine', f * 2, f * 2, 0.5, 0.08 * v); }
+    else if (i < 4) { tone('sine', 150 - i * 12, 48, 0.28, 0.5 * v); noise(0.05, 'lowpass', 500, 0.2 * v); }
+    else { noise(0.07 + (i - 4) * 0.03, 'bandpass', 900 + (i - 4) * 900, 0.35 * v); }
+  } catch {}
+}
+const noteMats = NOTE_COL.map((c) => {
+  const k = document.createElement('canvas'); k.width = k.height = 64; const x = k.getContext('2d');
+  x.font = 'bold 54px system-ui'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = c; x.fillText('♪', 32, 34);
+  return new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(k), transparent: true, depthWrite: false });
+});
+function playNote(i) {
+  if (!isCozy()) return; const ev = { k: 'note', i, inst: instr, id: selfId };
+  handleEv(ev); sendEv?.(ev); did('music');
+}
+let jam = 0, jamAt = 0, jamWho = new Set();
+function onNote(ev) {
+  const i = clamp(ev.i | 0, 0, 7), inst = clamp(ev.inst | 0, 0, 2), m = ev.id === selfId ? me.mesh : peers.get(ev.id)?.mesh; if (!m) return;
+  sound(inst, i, clamp(1 - Math.hypot(me.x, me.z) / 45, 0, 1));
+  if (rising.length < 60) { const n = new THREE.Sprite(noteMats[i].clone()); n.scale.setScalar(0.45); n.position.set(m.position.x + (Math.random() - 0.5) * 0.6, 1.9, m.position.z + (Math.random() - 0.5) * 0.6); n.userData = { t: 0, ph: Math.random() * 6 }; scene.add(n); rising.push(n); }
+  if (!amHost() || now() < jamAt) return;
+  jamWho.add(nameOf(ev.id)); jam += jamWho.size > 1 ? 1.5 : 1; // together it builds faster
+  if (jam < 32) return;
+  const who = [...jamWho].join(' & '); S.morale += 2 + jamWho.size; S.songDay = S.day; jam = 0; jamWho = new Set(); jamAt = now() + 60;
+  evAll({ k: 'skylights', n: Math.floor(Math.random() * 1e6) }); feedAll(`🎶 ${who} played until the lanterns rose`);
+}
+const skyGeo = new THREE.BoxGeometry(0.5, 0.65, 0.5);
+function skylights(seed) {
+  const r = mulberry32(seed | 0); // everyone sees the same ones
+  for (let i = 0; i < (touch ? 24 : 40); i++) {
+    const m = new THREE.Mesh(skyGeo, new THREE.MeshBasicMaterial({ color: [0xffc766, 0xffa850, 0xff8f5a, 0xffe09a][i % 4], transparent: true, fog: false })), a = r() * 6.28, d = 2 + r() * 11;
+    m.position.set(Math.cos(a) * d, -1 - r() * 14, Math.sin(a) * d); m.userData = { t: 0, v: 1.1 + r() * 0.8, ph: r() * 6.28 }; scene.add(m); floaters.push(m);
+  }
+  if (!me.dead && Math.hypot(me.x, me.z) < wallR(S)) { me.rested = Math.max(me.rested || 0, now()) + 60; toast('🏮 What a night · rested for longer'); }
+  sfx('craft');
+}
+function tickMusic(dt) {
+  jam = Math.max(0, jam - dt * 0.35); if (!jam) jamWho.clear();
+  for (let i = rising.length - 1; i >= 0; i--) { const n = rising[i], u = n.userData; u.t += dt; n.position.y += dt * 0.9; n.position.x += Math.sin(u.t * 3 + u.ph) * dt * 0.4; n.material.opacity = clamp(2 - u.t, 0, 1); if (u.t > 2) { scene.remove(n); n.material.dispose(); rising.splice(i, 1); } }
+  for (let i = floaters.length - 1; i >= 0; i--) { const m = floaters[i], u = m.userData; u.t += dt; m.position.y += u.v * dt; m.position.x += Math.sin(u.t * 0.4 + u.ph) * dt * 0.35; m.position.z += Math.cos(u.t * 0.3 + u.ph) * dt * 0.3; m.rotation.y += dt * 0.3; m.visible = m.position.y > 0.3; m.material.opacity = clamp((42 - u.t) / 8, 0, 1); if (u.t > 42) { scene.remove(m); m.material.dispose(); floaters.splice(i, 1); } }
+}
+$('notes').innerHTML = NOTE_COL.map((c, i) => `<button data-n="${i}" style="background:${c}">${i + 1}</button>`).join('') + `<button id="instr">${INSTR[0]}</button>`;
+const nextInstr = () => { instr = (instr + 1) % 3; $('instr').textContent = INSTR[instr]; };
+$('notes').addEventListener('pointerdown', (e) => { const b = e.target.closest('button'); if (!b) return; e.preventDefault(); e.stopPropagation(); if (b.id === 'instr') nextInstr(); else playNote(+b.dataset.n); });
+
+// ---------- wishes: one small next step for homebodies, one for hunters ----------
+const doneWishes = new Set(readJSON('embers-did') || []);
+let hintsOff = localStorage.getItem('embers-hints') === 'off';
+const closest = (type) => { let b = null, bd = 1e9; for (const r of resources) if (r.type === type && now() >= r.readyAt) { const d = Math.hypot(r.x - me.x, r.z - me.z); if (d < bd) { bd = d; b = r; } } return b; };
+const WISHES = [
+  ['🏡', [
+    ['wood', 'Chop a tree outside', () => closest('tree')],
+    ['carve', 'Carve something', () => (me.inv.wood >= 2 ? stationById.carve : closest('tree'))],
+    ['rest', 'Rest by the fire', () => fireStation],
+    ['music', 'Sit and play a tune', () => fireStation],
+    ['pot', 'Make a pot', () => (me.inv.clay >= 3 ? stationById.pottery : closest('clay'))],
+    ['plant', 'Plant something in a pot', () => (me.inv.flowers || me.inv.herbs ? potSpots.find((q) => !q.pot.plant) : closest('flowers'))],
+    ['gift', 'Carve a gift 🗡️ 🏮 💛', () => (me.inv.wood >= 3 ? stationById.carve : closest('tree'))],
+  ]],
+  ['🏹', [
+    ['zombie', 'Take down a zombie', () => null],
+    ['scrap', 'Bring scrap to the builders', () => (me.inv.scrap ? stationById.build : null)],
+    ['lamp', 'Put up a lantern outside', () => null],
+    ['loot', 'Search the ruins', () => crates[0]],
+    ['brute', 'Beat the Brute', () => null],
+  ]],
+];
+const wishOf = (t) => WISHES[t][1].find(([k]) => !doneWishes.has(k));
+function did(k) {
+  if (doneWishes.has(k)) return; const was = WISHES.some((_, t) => wishOf(t)?.[0] === k);
+  doneWishes.add(k); try { localStorage.setItem('embers-did', JSON.stringify([...doneWishes])); } catch {}
+  if (was && !hintsOff) sfx('pick');
+}
+const DID = { pot: 'pot', carve: 'carve', plant: 'plant', lamp: 'lamp', loot: 'loot' };
+function noteDeed(m) { if (DID[m.k]) did(DID[m.k]); if (m.k === 'gmake') { did('carve'); did('gift'); } if (m.k === 'build' && m.scrap) did('scrap'); }
+const marker = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.55, 4), new THREE.MeshBasicMaterial({ color: 0xffd27a, fog: false })); marker.rotation.x = Math.PI; marker.visible = false; scene.add(marker);
+function tickWishes(tNow) {
+  const on = started && !hintsOff && !me.busy && !me.dead && !isCozy();
+  // point at the homebody step; once those are done, at the hunter one
+  const w = on && (wishOf(0) || wishOf(1)), at = w && w[2](); marker.visible = !!at;
+  if (at) { marker.position.set(at.x, (at.type === 'tree' ? 5.8 : at === fireStation || at.type || at.pot ? 2.6 : 3.2) + Math.sin(tNow * 0.004) * 0.2, at.z); marker.rotation.y = tNow * 0.002; }
+}
+function wishHTML() { return WISHES.map(([ic], t) => { const w = wishOf(t); return w ? `<span class="chip">${ic} ${w[1]}</span>` : ''; }).join(''); }
+$('wishes').addEventListener('click', () => { hintsOff = true; localStorage.setItem('embers-hints', 'off'); toast('Tips hidden'); });
+
 // ---------- lantern trails ----------
 const LAMP_COST = { wood: 3, scrap: 1 };
 const lampNear = (x, z, r) => crafts.lamps.some((l) => Math.hypot(l.x - x, l.z - z) < r);
@@ -742,7 +837,7 @@ const litKey = (r) => 'embers-lit:' + r;
 // ---------- saving: every player keeps a copy of the camp in their own browser ----------
 // When people meet again, the copy that has lived longest (S.age) wins.
 const campKey = (r) => 'embers-camp:' + r, bagKey = (r) => 'embers-bag:' + r;
-const readJSON = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
+function readJSON(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }
 let awayTold = false, mySave = null, offered = false, gotCrafts = false;
 const packCamp = () => ({ S, crafts: JSON.parse(JSON.stringify(crafts, (k, v) => (k === 't0' ? undefined : v))) });
 function adoptCamp(c) {
@@ -831,12 +926,12 @@ function startNet(roomName) {
   getEv((d) => handleEv(d));
 }
 
-function toHost(msg) { if (amHost() || !sendAct) hostAct(msg, selfId); else sendAct(msg, hostId); }
+function toHost(msg) { noteDeed(msg); if (amHost() || !sendAct) hostAct(msg, selfId); else sendAct(msg, hostId); }
 function feedAll(msg) { pushFeed(msg); sendFeed?.(msg); }
 function evAll(ev) { handleEv(ev); sendEv?.(ev); }
 function handleEv(ev) {
   if (ev.k === 'kill' && ev.by === selfId) {
-    sfx('kill');
+    sfx('kill'); did(String(ev.id).startsWith('brute-') ? 'brute' : 'zombie');
     const got = 1 + (Math.random() < 0.35 ? 1 : 0) + (isNight(S.time) ? 1 : 0);
     me.inv.scrap = Math.min(CARRY, me.inv.scrap + got);
     toast(`+${got} scrap`);
@@ -852,6 +947,8 @@ function handleEv(ev) {
     const [it] = crafts.gear.splice(i, 1); crafts.wall.push({ ...it, log: ev.log }); if (crafts.wall.length > CAPS.wall) crafts.wall.shift(); craftsVer++;
   } else if (ev.k === 'gift') {
     if (ev.to === pid) { toast(`🎁 ${ev.by} gave you ${ev.what}`); sfx('craft'); }
+  } else if (ev.k === 'note') { onNote(ev);
+  } else if (ev.k === 'skylights') { skylights(ev.n);
   } else if (ev.k === 'slam') {
     startSlam(ev.x, ev.z); const b = theBrute(); if (b) b.slamAt = now();
   } else if (ev.k === 'got' && ev.to === selfId) {
@@ -1082,6 +1179,7 @@ addEventListener('keydown', (e) => {
   if (!started) return;
   if (me.busy) { if (e.code === 'Escape') endBusy(false); else { if (e.code === 'KeyE') e.preventDefault(); me.busy.key?.(e); } return; }
   if (e.code === 'Enter') { e.preventDefault(); openChat(); return; }
+  if (!e.repeat && /^Digit[1-9]$/.test(e.code) && isCozy()) { if (e.code === 'Digit9') nextInstr(); else playNote(+e.code[5] - 1); return; }
   if (e.code === 'KeyQ' && !e.repeat) drink();
   if (e.code === 'KeyL' && !e.repeat) placeLamp();
   if (e.code === 'KeyC' && !e.repeat) me.sit = !me.sit;
@@ -1284,7 +1382,7 @@ function interact() {
     r.hits++; r.shake = 0.3; me.swing = 0; sfx(r.type === 'tree' ? 'chop' : r.type === 'clay' ? 'dig' : 'pick');
     if (r.hits >= def.hits) {
       r.hits = 0; r.readyAt = now() + def.regrow; r.mesh.userData.crown.visible = false;
-      me.inv[def.gives] = Math.min(CARRY, me.inv[def.gives] + def.amt); toast(`+${def.amt} ${def.gives}`);
+      me.inv[def.gives] = Math.min(CARRY, me.inv[def.gives] + def.amt); if (def.gives === 'wood') did('wood'); toast(`+${def.amt} ${def.gives}`);
     }
     return;
   }
@@ -1668,7 +1766,8 @@ function hud() {
   setHTML('feed', feedLines.map((f) => `<div style="opacity:${clamp(1 - (now() - f.t - 7) / 2, 0, 1)}">${esc(f.msg)}</div>`).join(''));
   setHTML('toast', toastMsg); $('toast').style.opacity = now() - toastT < 1.6 ? 1 : 0;
   const pt = me.busy || me.dead ? '' : promptText(nearest());
-  const cozy = me.sit && !me.busy && !me.dead && atFire();
+  const cozy = isCozy(); $('notes').style.display = cozy ? 'flex' : 'none'; document.body.classList.toggle('cozy', cozy);
+  $('wishes').style.display = hintsOff || me.busy || fight || cozy ? 'none' : 'flex'; setHTML('wishes', wishHTML());
   $('prompt').style.display = pt || cozy ? 'block' : 'none';
   $('prompt').classList.toggle('pill', cozy);
   if (cozy) setHTML('prompt', `Comfort ${comfort()} &nbsp;${comforts().map(([ic, on]) => `<span style="${on ? '' : 'opacity:.35;filter:grayscale(1)'}">${ic}</span>`).join(' ')}`);
@@ -1693,7 +1792,7 @@ function frame(tNow) {
   sky.copy(nightC).lerp(daylight > 0.5 ? dayC : duskC, daylight > 0.5 ? daylight : daylight * 2 * 0.7);
   scene.background = sky; scene.fog.color.copy(sky);
   sun.intensity = 0.15 + daylight * 1.5; hemi.intensity = 0.3 + daylight * 0.65;
-  fireLight.intensity = 10 + (1 - daylight) * 25 + Math.sin(tNow * 0.02) * 2; flame.scale.y = 1 + Math.sin(tNow * 0.015) * 0.15;
+  fireLight.intensity = 10 + (1 - daylight) * 25 + Math.sin(tNow * 0.02) * 2; flame.scale.y = 1 + Math.sin(tNow * 0.015) * 0.15 + Math.min(rising.length, 12) * 0.06;
   if (!['pottery', 'painting'].includes(me.busy?.type)) stationById.pottery.spin.rotation.y += dt;
 
   if (started) {
@@ -1779,7 +1878,7 @@ function frame(tNow) {
   for (let i = flying.length - 1; i >= 0; i--) { const a = flying[i]; a.t += dt; a.m.position.lerpVectors(a.from, a.to, Math.min(1, a.t / a.dur)); if (a.t > a.dur + 0.5) { scene.remove(a.m); flying.splice(i, 1); } }
   crates.forEach((c, i) => { c.mesh.userData.lid.visible = !S.loot?.includes(i); });
   { const u = chest.mesh.userData, open = S.day < S.bruteDay && !S.chest; u.lid.rotation.x = lerp(u.lid.rotation.x, open ? -1.8 : 0, Math.min(1, dt * 5)); u.lock.visible = !open; }
-  rebuildDeco(S); rebuildGear();
+  rebuildDeco(S); rebuildGear(); tickMusic(dt); tickWishes(tNow);
   poolMat.opacity = 0.05 + (1 - daylight) * 0.14; beamMat.opacity = 0.25 + Math.sin(tNow * 0.003) * 0.12;
   { // the few real lights go to whatever glows closest: hand lanterns first, then lamps
     const src = [];
@@ -1834,6 +1933,6 @@ $('join').onclick = () => {
   started = true; document.body.classList.add('playing');
   $('controls').style.display = 'block'; setTimeout(() => { if (!keys.has('Tab')) $('controls').style.display = 'none'; }, 9000);
   
-  window.__embers = { me, state: () => S, hostAct, interact, attack, nearest, zombies: () => zombies, stations, crafts: () => crafts, endBusy, camera, V3, deer: () => deer, amHost, blooming, moraleNow, joy, theBrute, RUIN, crates, chest, saveCamp, shoot, mouseNDC, pid, carriedBy, mine, onRack, dropped, logOf, story, comfort, rested, placeLamp, canLamp, peers, hurt, CARVE };
+  window.__embers = { me, state: () => S, hostAct, interact, attack, nearest, zombies: () => zombies, stations, crafts: () => crafts, endBusy, camera, V3, deer: () => deer, amHost, blooming, moraleNow, joy, theBrute, RUIN, crates, chest, saveCamp, shoot, mouseNDC, pid, carriedBy, mine, onRack, dropped, logOf, story, comfort, rested, placeLamp, canLamp, peers, hurt, CARVE, playNote, floaters, rising, marker, doneWishes };
 };
 $('invite').onclick = () => { if (touch && navigator.share) { navigator.share({ title: 'Embers', url: location.href }).catch(() => {}); return; } navigator.clipboard?.writeText(location.href); $('invite').textContent = '✅ Link copied'; setTimeout(() => ($('invite').textContent = '🔗 Invite'), 2000); };
