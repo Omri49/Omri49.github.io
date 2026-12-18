@@ -1,6 +1,6 @@
 // Embers — tiny multiplayer settlement survival POC.
 // Networking: peer-to-peer WebRTC via Trystero (public Nostr relays for signaling only),
-// so it runs from any static host such as GitHub Pages. One peer (lowest id) is the
+// so it runs from any static host such as GitHub Pages. The peer who has been here longest is the
 // "host": it simulates zombies, day/night and settlement stats. Each player owns their
 // own position/HP/inventory.
 //
@@ -131,6 +131,77 @@ const pond = new THREE.Mesh(new THREE.CircleGeometry(7, 24), mat(0x3a6d8c, { rou
 const POND = { x: Math.cos(2.45) * 34, z: Math.sin(2.45) * 34, r: 7 };
 pond.rotation.x = -Math.PI / 2; pond.position.set(Math.cos(2.45) * 34, 0.03, Math.sin(2.45) * 34); scene.add(pond);
 
+// ---------- the ruins: a far-off place for hunting trips ----------
+const RUIN = { x: 62, z: -54 };
+const BRUTE_R = 5, BRUTE_WIND = 1.0;      // slam radius, and the warning before it lands
+for (let i = resources.length - 1; i >= 0; i--) if (Math.hypot(resources[i].x - RUIN.x, resources[i].z - RUIN.z) < 17) { scene.remove(resources[i].mesh); resources.splice(i, 1); }
+const ruinWalls = []; // [x0, z0, x1, z1] boxes you can't walk through
+const crates = [];
+let chest;
+{
+  const g = new THREE.Group(); scene.add(g);
+  const stone = mat(0x77756f), dark = mat(0x5c5a56), wood = mat(0x7a5a36);
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(15, 24), mat(0x6a685f)); floor.rotation.x = -Math.PI / 2; floor.position.set(RUIN.x, 0.015, RUIN.z); floor.receiveShadow = true; g.add(floor);
+  const wall = (x, z, w, d, h, m = stone) => { const b = box(w, h, d, m); b.position.set(RUIN.x + x, h / 2, RUIN.z + z); g.add(b); ruinWalls.push([RUIN.x + x - w / 2, RUIN.z + z - d / 2, RUIN.x + x + w / 2, RUIN.z + z + d / 2]); };
+  // a broken outline with gaps to slip through
+  for (const [x, w, h] of [[-9.5, 3, 2.6], [-6.5, 3, 1.5], [0, 4, 3.2], [3.2, 2.4, 2], [9, 4, 2.8]]) wall(x, -10, w, 0.9, h);
+  for (const [x, w, h] of [[-9, 4, 2.2], [-5.8, 2.4, 1.1], [6, 3, 1.7], [9.5, 3, 3]]) wall(x, 10, w, 0.9, h);
+  for (const [z, d, h] of [[-6.5, 5, 2.9], [-2.8, 2.4, 1.3], [6.5, 5, 2.3]]) wall(-11, z, 0.9, d, h);
+  for (const [z, d, h] of [[-4, 4, 2], [5, 4, 2.7], [8, 2, 1.4]]) wall(11, z, 0.9, d, h);
+  // the old tower, tall enough to spot from a distance
+  wall(8, -7, 3.6, 3.6, 13, dark); wall(8, -7, 4.4, 4.4, 1.2, stone);
+  for (const [x, z, h] of [[-1.5, -1.5, 1.6], [1.5, -1.5, 0.8], [1.5, 1.5, 2], [-1.5, 1.5, 1.1]]) { const b = box(0.9, h, 0.9, stone); b.position.set(RUIN.x + 8 + x, 13 + h / 2, RUIN.z - 7 + z); g.add(b); }
+  for (const [x, z, r] of [[-4, 4, 0.8], [4, 6, 0.6], [-7, -3, 0.7], [2, -7, 0.9]]) { const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 0), dark); rock.position.set(RUIN.x + x, r * 0.4, RUIN.z + z); rock.castShadow = true; g.add(rock); }
+  for (const [x, z] of [[-9, -8], [-9, 8], [9, 8], [3, -8.3]]) {
+    const c = new THREE.Group(); c.position.set(RUIN.x + x, 0, RUIN.z + z); c.rotation.y = x;
+    const b = box(1, 0.8, 1, wood); b.position.y = 0.4; c.add(b); const lid = box(1.1, 0.12, 1.1, mat(0x5a3d22)); lid.position.y = 0.86; c.add(lid);
+    c.userData.lid = lid; g.add(c); crates.push({ x: RUIN.x + x, z: RUIN.z + z, mesh: c });
+  }
+  const c = new THREE.Group(); c.position.set(RUIN.x + 4.6, 0, RUIN.z - 5.5); c.rotation.y = -0.6;
+  const b = box(1.6, 0.8, 1, mat(0x6b3f22)); b.position.y = 0.4; c.add(b);
+  const lid = box(1.7, 0.3, 1.1, mat(0x8a5a2a)); lid.geometry.translate(0, 0.15, 0.55); lid.position.set(0, 0.8, -0.55); c.add(lid);
+  const lock = box(0.25, 0.3, 0.1, mat(0xe0b040, { emissive: 0xe0a020, emissiveIntensity: 0.5 })); lock.position.set(0, 0.75, 0.55); c.add(lock);
+  c.userData = { lid, lock }; g.add(c); chest = { x: RUIN.x + 4.6, z: RUIN.z - 5.5, mesh: c };
+}
+function ruinCollide(o, rad = 0.45) {
+  if (Math.hypot(o.x - RUIN.x, o.z - RUIN.z) > 20) return;
+  for (const [x0, z0, x1, z1] of ruinWalls) {
+    const a = x0 - rad, b = x1 + rad, c = z0 - rad, d = z1 + rad;
+    if (o.x <= a || o.x >= b || o.z <= c || o.z >= d) continue;
+    const l = o.x - a, r = b - o.x, t = o.z - c, u = d - o.z, m = Math.min(l, r, t, u); // push out the nearest side
+    if (m === l) o.x = a; else if (m === r) o.x = b; else if (m === t) o.z = c; else o.z = d;
+  }
+}
+const isBrute = (z) => String(z.id).startsWith('brute-');
+const theBrute = () => [...zombies.values()].find(isBrute);
+function makeBrute() {
+  const g = makeChar(0, true); g.scale.setScalar(2.1);
+  g.traverse((o) => { if (o.isMesh) o.material.color.multiplyScalar(0.72); });
+  for (const sx of [-1, 1]) for (let i = 0; i < 2; i++) { const k = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.35, 4), mat(0xd8cfb8)); k.position.set(sx * (0.28 + i * 0.16), 1.6 - i * 0.12, 0); k.rotation.z = -sx * 0.6; g.add(k); }
+  for (const sx of [-0.1, 0.1]) { const e = box(0.08, 0.06, 0.02, mat(0xff5030, { emissive: 0xff4020, emissiveIntensity: 2 })); e.position.set(sx, 1.8, 0.235); g.add(e); }
+  return g;
+}
+// slams: a red circle fills up on the ground, then it hits anyone still inside
+const slams = [];
+function startSlam(x, z) {
+  const g = new THREE.Group(); g.position.set(x, 0.05, z); g.rotation.x = -Math.PI / 2;
+  const m = new THREE.MeshBasicMaterial({ color: 0xff3a20, transparent: true, opacity: 0.35, depthWrite: false });
+  const fill = new THREE.Mesh(new THREE.CircleGeometry(BRUTE_R, 40), m); fill.position.z = 0.01; g.add(fill);
+  g.add(new THREE.Mesh(new THREE.RingGeometry(BRUTE_R - 0.15, BRUTE_R, 48), new THREE.MeshBasicMaterial({ color: 0xff5030, transparent: true, opacity: 0.9 })));
+  scene.add(g); slams.push({ x, z, g, fill, t: 0 });
+}
+function tickSlams(dt) {
+  for (let i = slams.length - 1; i >= 0; i--) {
+    const q = slams[i]; q.t += dt; q.fill.scale.setScalar(clamp(q.t / BRUTE_WIND, 0.01, 1));
+    if (q.t < BRUTE_WIND) continue;
+    scene.remove(q.g); slams.splice(i, 1);
+    const dx = me.x - q.x, dz = me.z - q.z, d = Math.hypot(dx, dz) || 1;
+    if (d < 45) sfx('slam', 1 - d / 50);
+    if (d < 45) for (let k = 0; k < 22; k++) { const a = k * 0.286; spawnChip(new V3(q.x + Math.cos(a) * 2.5, 0.2, q.z + Math.sin(a) * 2.5)); }
+    if (!me.dead && d < BRUTE_R) { me.x += dx / d * 2.5; me.z += dz / d * 2.5; hurt(34); }
+  }
+}
+
 // ---------- settlement stations ----------
 const stations = [
   { id: 'store', x: 0, z: -9, label: 'Storehouse' },
@@ -237,6 +308,21 @@ function potGeo(prof) {
   prof.forEach((r, i) => pts.push(new THREE.Vector2(Math.max(0.03, r), (i / (POT_N - 1)) * POT_H)));
   return new THREE.LatheGeometry(pts, 28);
 }
+// paint is a little grid wrapped around the pot; '.' is bare clay
+const PW = 48, PH = 16;
+const PAINTS = ['#f4ead8', '#2a2422', '#d9a036', '#3f7fd0', '#c8382e', '#3fae7a', '#8a55c4', '#f2c531'];
+const PAINTS_FREE = 3; // earth colors; the rest come from the chest in the ruins
+const paintOk = (t) => typeof t === 'string' && t.length === PW * PH && /^[.0-7]+$/.test(t) && /[0-7]/.test(t);
+function drawPaint(ctx, paint, base) {
+  ctx.fillStyle = base; ctx.fillRect(0, 0, PW, PH);
+  for (let i = 0; i < PW * PH; i++) if (paint[i] !== '.') { ctx.fillStyle = PAINTS[+paint[i]]; ctx.fillRect(i % PW, PH - 1 - Math.floor(i / PW), 1, 1); }
+}
+function paintTexture(paint, base) {
+  const c = document.createElement('canvas'); c.width = PW; c.height = PH; const ctx = c.getContext('2d'); drawPaint(ctx, paint, base);
+  const t = new THREE.CanvasTexture(c); t.magFilter = THREE.NearestFilter; t.colorSpace = THREE.SRGBColorSpace; t.userData = { ctx }; return t;
+}
+const paintCache = new Map(); // the camp is rebuilt often, so keep each pot's texture
+const potTexture = (pt, base) => { if (!paintCache.has(pt.id)) paintCache.set(pt.id, paintTexture(pt.paint, base)); return paintCache.get(pt.id); };
 const POT_SHAPES = {
   vase: (t) => (t < 0.75 ? 0.12 + 0.24 * Math.sin(Math.PI * (t / 0.75)) : 0.12 + (t - 0.75) * 0.55),
   jar: (t) => 0.27 + 0.13 * Math.sin(Math.PI * t) - 0.06 * t,
@@ -271,8 +357,9 @@ const vidx = (dims, ix, iy, iz) => (iz * dims[1] + iy) * dims[0] + ix;
 function voxelPos(dims, ix, iy, iz, out) { return out.set((ix - (dims[0] - 1) / 2) * VS, iy * VS + VS / 2, (iz - (dims[2] - 1) / 2) * VS); }
 const voxGeo = new THREE.BoxGeometry(VS * 0.98, VS * 0.98, VS * 0.98);
 
-let crafts = { pots: [], statues: [], tables: [] }; let craftsVer = 0; let potCounter = 0;
-const CAPS = { pots: 18, statues: 10, tables: 8 };
+const noCrafts = () => ({ pots: [], statues: [], tables: [], trophies: [] });
+let crafts = noCrafts(); let craftsVer = 0; let potCounter = 0;
+const CAPS = { pots: 18, statues: 10, tables: 8, trophies: 6 };
 function statueMesh(st) {
   const def = CARVE[st.kind]; const d = def.dims;
   const count = [...st.bits].filter((c) => c === '1').length;
@@ -326,7 +413,7 @@ function rebuildDeco(S) {
   crafts.pots.forEach((pt, i) => {
     const [x, z] = avenueSlot(i);
     const g = new THREE.Group(); g.position.set(x, 0, z); g.scale.setScalar(1.35);
-    const p = new THREE.Mesh(potGeo(pt.p), mat([0xb0704a, 0xc98a5a, 0x9c5a3a][i % 3], { side: THREE.DoubleSide })); p.castShadow = true; g.add(p);
+    const p = new THREE.Mesh(potGeo(pt.p), pt.paint ? mat(0xffffff, { map: potTexture(pt, '#b0704a'), side: THREE.DoubleSide }) : mat([0xb0704a, 0xc98a5a, 0x9c5a3a][i % 3], { side: THREE.DoubleSide })); p.castShadow = true; g.add(p);
     if (pt.plant) { const pm = plantMesh(pt.plant, pt.p[POT_N - 1]); g.add(pm); pm.userData.pot = pt; growing.push(pm); }
     const name = (pt.shape || 'pot').replace(/^./, (c) => c.toUpperCase());
     g.userData.tip = () => `🏺 ${name} · made by ${pt.by}${pctStr(pt.q)}\n` + (pt.plant ? (pt.plant.kind === 'flowers' ? `🌼 Flowers planted by ${pt.plant.by}` : `🌿 Herbs planted by ${pt.plant.by}`) + (wetOf(pt) <= 0 ? '\n🥀 Wilted · needs water' : '') : 'Empty — plant 🌼 or 🌿 from the wild');
@@ -337,6 +424,14 @@ function rebuildDeco(S) {
     const top = box(1.4, 0.12, 0.8, mat(0xa47c4c)); top.position.y = 0.75; t.add(top);
     for (const [lx, lz] of [[-0.6, -0.3], [0.6, -0.3], [-0.6, 0.3], [0.6, 0.3]]) { const l = box(0.1, 0.7, 0.1, mat(0x6b4d2c)); l.position.set(lx, 0.35, lz); t.add(l); }
     t.lookAt(0, 0, 0); t.userData.tip = () => `🪑 Table · built by ${tb.by}${pctStr(tb.q)}`; deco.add(t); hoverables.push(t);
+  });
+  crafts.trophies.forEach((tr, i) => { // brute skulls on poles, either side of the gate
+    const x = (i % 2 ? 1 : -1) * (3.7 + Math.floor(i / 2) * 1.1), g = new THREE.Group(); g.position.set(x, 0, Math.sqrt((R - 1.1) ** 2 - x * x));
+    const pole = box(0.14, 2.3, 0.14, mat(0x5a3d22)); pole.position.y = 1.15; g.add(pole);
+    const bone = mat(0xe6dcc4), hole = mat(0x1c1512);
+    const skull = box(0.6, 0.5, 0.55, bone); skull.position.y = 2.5; g.add(skull); const jaw = box(0.42, 0.18, 0.42, bone); jaw.position.set(0, 2.18, -0.05); g.add(jaw);
+    for (const sx of [-0.14, 0.14]) { const e = box(0.14, 0.14, 0.04, hole); e.position.set(sx, 2.52, -0.28); g.add(e); const h = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.4, 4), bone); h.position.set(sx * 2.4, 2.85, 0); h.rotation.z = -sx * 3; g.add(h); }
+    g.userData.tip = () => `🏆 Brute · brought down by ${tr.by}\nDay ${tr.day}`; deco.add(g); hoverables.push(g);
   });
   crafts.statues.forEach((st, i) => {
     const g = statueMesh(st); const [x, z] = ringSlot(i, 10, 6.2, 0.55);
@@ -424,6 +519,7 @@ function sfx(k, v = 1) {
     else if (k === 'craft') { tone('sine', 660, 660, 0.5, 0.15 * v); tone('sine', 990, 990, 0.6, 0.12 * v, 0.12); tone('sine', 1320, 1320, 0.7, 0.08 * v, 0.24); }
     else if (k === 'water') { noise(0.35, 'bandpass', 1100, 0.3 * v); tone('sine', 420, 760, 0.18, 0.08 * v, 0.1); }
     else if (k === 'drink') { for (let i = 0; i < 3; i++) tone('sine', 300 + i * 80, 480 + i * 80, 0.1, 0.15 * v, i * 0.13); }
+    else if (k === 'slam') { tone('sine', 90, 30, 0.5, 0.6 * v); noise(0.35, 'lowpass', 400, 0.7 * v); }
     else if (k === 'sizzle') { noise(0.5, 'highpass', 3500, 0.14 * v); }
     else if (k === 'store') { tone('triangle', 440, 520, 0.12, 0.12 * v); tone('triangle', 660, 700, 0.15, 0.1 * v, 0.08); }
   } catch {}
@@ -435,7 +531,7 @@ const emptyInv = () => ({ wood: 0, berries: 0, clay: 0, scrap: 0, flowers: 0, he
 const me = { name: '', color: COLORS[0], x: 0, z: 2, r: 0, yaw: Math.PI, pitch: 0.35, hp: 100, inv: emptyInv(), sit: false, swing: 9, swingCd: 0, hurtCd: 0, lastHurt: -99, dead: 0, busy: null, mesh: null };
 
 // ---------- shared settlement state (authoritative on host) ----------
-const freshState = () => ({ name: '', potions: 0, wet: {}, day: 1, time: 0.2, food: 30, foodCap: 60, morale: 10, arms: 0, arrows: 0, tables: 0, pots: 0, statues: 0, forged: 0, kills: 0, level: 1, exWood: 0, exScrap: 0 });
+const freshState = () => ({ age: 0, paints: PAINTS_FREE, brutes: 0, bruteDay: 1, chest: false, loot: [], name: '', potions: 0, wet: {}, day: 1, time: 0.2, food: 30, foodCap: 60, morale: 10, arms: 0, arrows: 0, tables: 0, pots: 0, statues: 0, forged: 0, kills: 0, level: 1, exWood: 0, exScrap: 0 });
 let S = freshState();
 const zombies = new Map();      // id -> {id,x,z,hp,max,tx,tz,mesh,wander,hitFlash}
 const deer = new Map();         // same shape as zombies, but they run away
@@ -447,6 +543,34 @@ const wiltedFlowers = () => crafts.pots.filter((p) => p.plant?.kind === 'flowers
 const moraleNow = () => Math.max(0, S.morale - 3 * wiltedFlowers());
 let roomLabel = 'Camp';
 const campName = () => S.name || roomLabel;
+
+// ---------- saving: every player keeps a copy of the camp in their own browser ----------
+// When people meet again, the copy that has lived longest (S.age) wins.
+const campKey = (r) => 'embers-camp:' + r, bagKey = (r) => 'embers-bag:' + r;
+const readJSON = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
+let mySave = null, offered = false, gotCrafts = false;
+const packCamp = () => ({ S, crafts: JSON.parse(JSON.stringify(crafts, (k, v) => (k === 't0' ? undefined : v))) });
+function adoptCamp(c) {
+  S = { ...freshState(), ...c.S }; crafts = { ...noCrafts(), ...c.crafts }; craftsVer++;
+  for (const p of crafts.pots) if (p.plant) delete p.plant.t0;
+}
+function saveCamp() {
+  if (!started) return;
+  try {
+    localStorage.setItem(bagKey(roomLabel), JSON.stringify(me.inv));
+    if (!amHost() && !gotCrafts) return;                                // don't have the whole camp yet
+    if ((readJSON(campKey(roomLabel))?.S?.age || 0) > S.age) return;    // never replace a longer-lived copy
+    localStorage.setItem(campKey(roomLabel), JSON.stringify({ at: Date.now(), ...packCamp() }));
+  } catch (e) { console.warn('could not save the camp', e); }
+}
+setInterval(saveCamp, 8000);
+addEventListener('pagehide', saveCamp);
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveCamp(); });
+function savedCamps() {
+  const out = [];
+  try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith('embers-camp:')) { const c = readJSON(k); if (c?.S) out.push({ room: k.slice(12), name: c.S.name || k.slice(12), day: c.S.day, at: c.at || 0 }); } } } catch {}
+  return out.sort((a, b) => b.at - a.at);
+}
 
 // ---------- networking ----------
 let room = null, hostId = selfId;
@@ -466,14 +590,14 @@ function syncMobs(map, list, make) {
   for (const [i, x, z, hp, max] of list) {
     seen.add(i); let m = map.get(i);
     // a heading is set so these keep moving if this player becomes host later
-    if (!m) { m = { id: i, x, z, hp, max, mesh: make(), hitFlash: 0, wander: Math.random() * 6.28 }; map.set(i, m); }
+    if (!m) { m = { id: i, x, z, hp, max, mesh: make(i), hitFlash: 0, wander: Math.random() * 6.28 }; map.set(i, m); }
     if (hp < m.hp) m.hitFlash = 0.2;
     Object.assign(m, { tx: x, tz: z, hp, max });
   }
   for (const [i, m] of map) if (!seen.has(i)) { scene.remove(m.mesh); map.delete(i); }
 }
 function startNet(roomName) {
-  try { room = joinRoom({ appId: 'embers-settlement-poc-v2' }, roomName); }
+  try { room = joinRoom({ appId: 'embers-settlement-poc-v3' }, roomName); }
   catch (e) { console.warn('P2P unavailable, playing solo', e); return; }
   let getP, getW, getAct, getFeed, getEv;
   [sendP, getP] = room.makeAction('p');
@@ -501,8 +625,9 @@ function startNet(roomName) {
   });
   getW((d, id) => {
     if (id !== hostId) return;
+    if (mySave && !offered) { offered = true; if (mySave.S.age > d.S.age + 5) sendAct({ k: 'restore', S: mySave.S, crafts: mySave.crafts }, id); }
     S = d.S;
-    syncMobs(zombies, d.z, () => makeChar(0, true)); syncMobs(deer, d.d || [], makeDeer);
+    syncMobs(zombies, d.z, (i) => (isBrute({ id: i }) ? makeBrute() : makeChar(0, true))); syncMobs(deer, d.d || [], makeDeer);
     if (!welcomed) { welcomed = true; pushFeed(`🪧 Welcome to ${campName()}`); }
   });
   getAct((d, id) => { if (amHost()) hostAct(d, id); });
@@ -524,8 +649,12 @@ function handleEv(ev) {
   } else if (ev.k === 'plant') {
     const pot = crafts.pots.find((x) => x.id === ev.id); if (pot) { pot.plant = { ...ev.plant, t0: now() }; craftsVer++; }
   } else if (ev.k === 'allcrafts') { 
-    crafts = { pots: [], statues: [], tables: [], ...ev.crafts }; craftsVer++;
+    crafts = { ...noCrafts(), ...ev.crafts }; craftsVer++; gotCrafts = true; paintCache.clear();
     for (const p of crafts.pots) if (p.plant) delete p.plant.t0; // growth timer belongs to the sender's clock
+  } else if (ev.k === 'slam') {
+    startSlam(ev.x, ev.z); const b = theBrute(); if (b) b.slamAt = now();
+  } else if (ev.k === 'got' && ev.to === selfId) {
+    me.inv.scrap = Math.min(CARRY, me.inv.scrap + ev.scrap); toast(`+${ev.scrap} scrap`); sfx(ev.chest ? 'craft' : 'pick');
   } else if (ev.k === 'meat' && ev.by === selfId) {
     me.inv.meat = Math.min(CARRY, me.inv.meat + 2); toast('+2 meat · cook it at the campfire'); sfx('pick');
   } else if (ev.k === 'heal' && ev.to === selfId) {
@@ -541,18 +670,24 @@ function hostAct(d, from) {
   const who = nameOf(from); const q = clamp(d.q ?? 1, 0, 1); const pct = Math.round(q * 100);
   if (d.k === 'hit') {
     const z = zombies.get(d.id) || deer.get(d.id); if (!z) return;
-    z.hp -= d.dmg; z.x += d.kx * 1.2; z.z += d.kz * 1.2;
+    const kb = isBrute(z) ? 0.08 : 1.2; z.hp -= d.dmg; z.x += d.kx * kb; z.z += d.kz * kb;
+    if (isBrute(z)) (z.hitBy ||= new Set()).add(who);
     if (z.hp <= 0 && deer.has(d.id)) { scene.remove(z.mesh); deer.delete(d.id); evAll({ k: 'meat', by: from }); }
-    else if (z.hp <= 0) { scene.remove(z.mesh); zombies.delete(d.id); S.kills++; evAll({ k: 'kill', by: from, id: d.id }); if (S.kills % 10 === 0) feedAll(`💀 ${S.kills} of the dead put down`); }
+    else if (z.hp <= 0 && isBrute(z)) {
+      scene.remove(z.mesh); zombies.delete(d.id); S.kills++; S.brutes++; S.chest = true; S.bruteDay = S.day + 2; S.morale += 4;
+      const by = [...z.hitBy].join(' & ');
+      evAll({ k: 'kill', by: from, id: d.id }); evAll({ k: 'craft', list: 'trophies', item: { by, day: S.day } }); feedAll(`🏆 ${by} brought down the Brute!`);
+    } else if (z.hp <= 0) { scene.remove(z.mesh); zombies.delete(d.id); S.kills++; evAll({ k: 'kill', by: from, id: d.id }); if (S.kills % 10 === 0) feedAll(`💀 ${S.kills} of the dead put down`); }
   } else if (d.k === 'shot') {
     S.arrows = Math.max(0, S.arrows - 1);
   } else if (d.k === 'deposit') {
     const before = S.food; S.food = Math.min(S.foodCap, S.food + d.n * 3);
     feedAll(`🫐 ${who} stored berries (+${Math.round(S.food - before)} food)`);
   } else if (d.k === 'pot') {
-    S.pots++; S.foodCap += Math.round(6 + q * 8); S.morale += 1 + q * 2;
-    evAll({ k: 'craft', list: 'pots', item: { id: selfId.slice(0, 4) + '-' + potCounter++, p: d.prof, by: who, q, shape: d.shape } });
-    feedAll(`🏺 ${who} made a pot · ${pct}%`);
+    const paint = paintOk(d.paint) ? d.paint : undefined;
+    S.pots++; S.foodCap += Math.round(6 + q * 8); S.morale += 1 + q * 2 + (paint ? 1.5 : 0);
+    evAll({ k: 'craft', list: 'pots', item: { id: selfId.slice(0, 4) + '-' + potCounter++, p: d.prof, by: who, q, shape: d.shape, paint } });
+    feedAll(`🏺 ${who} made a ${paint ? 'painted ' : ''}pot · ${pct}%`);
   } else if (d.k === 'table') {
     S.tables++; S.morale += 2 + q * 4;
     evAll({ k: 'craft', list: 'tables', item: { by: who, q } });
@@ -564,6 +699,16 @@ function hostAct(d, from) {
     S.wet[d.id] = 1;
     evAll({ k: 'plant', id: d.id, plant: { kind: flowers ? 'flowers' : 'herbs', by: who, color: d.color | 0 } });
     feedAll(flowers ? `🌼 ${who} planted flowers in ${pot.by}'s ${pot.shape || 'pot'}` : `🌿 ${who} planted herbs — the camp heals faster`);
+  } else if (d.k === 'restore') {
+    if (!(d.S?.age > S.age) || !Array.isArray(d.crafts?.pots)) return;
+    adoptCamp(d); evAll({ k: 'allcrafts', crafts: packCamp().crafts }); broadcastWorld(); feedAll(`📜 ${who} remembered this camp · day ${S.day}`);
+  } else if (d.k === 'loot') {
+    if (!crates[d.i] || S.loot.includes(d.i)) return;
+    S.loot.push(d.i); evAll({ k: 'got', to: from, scrap: 2 });
+  } else if (d.k === 'chest') {
+    if (!S.chest) return; S.chest = false;
+    const fresh = S.paints < PAINTS.length; if (fresh) S.paints++;
+    evAll({ k: 'got', to: from, scrap: fresh ? 4 : 8, chest: true }); feedAll(fresh ? `🎨 ${who} found a new paint color for the potters` : `🔩 ${who} emptied the old chest`);
   } else if (d.k === 'water') {
     const pot = crafts.pots.find((x) => x.id === d.id); if (!pot?.plant) return;
     S.wet[d.id] = 1; feedAll(`💧 ${who} watered ${pot.plant.by}'s ${pot.plant.kind}`);
@@ -625,10 +770,31 @@ function simDeer(dt, R, people) {
     d.tx = d.x; d.tz = d.z;
   }
 }
+function simBrute(dt, people, nPlayers) {
+  let b = theBrute();
+  if (!b) {
+    if (S.day < S.bruteDay || people.some((p) => Math.hypot(p.x - RUIN.x, p.z - RUIN.z) < 30)) return; // never appears on top of someone
+    const max = 380 + 160 * (nPlayers - 1) + 40 * Math.min(S.brutes, 8), id = 'brute-' + selfId.slice(0, 4) + (zid++);
+    b = { id, x: RUIN.x, z: RUIN.z, hp: max, max, mesh: makeBrute(), wander: 0, hitFlash: 0 }; zombies.set(id, b); S.loot = []; S.chest = false;
+    return;
+  }
+  let near = null, nd = 18;
+  for (const p of people) { const d = Math.hypot(p.x - b.x, p.z - b.z); if (d < nd && Math.hypot(p.x - RUIN.x, p.z - RUIN.z) < 26) { nd = d; near = p; } }
+  b.cd = (b.cd ?? 1) - dt; b.wind = (b.wind || 0) - dt;
+  if (b.wind <= 0) {
+    if (near && nd < 3.6 && b.cd <= 0) { b.wind = BRUTE_WIND + 0.35; b.cd = 2.9; evAll({ k: 'slam', x: Math.round(b.x * 100) / 100, z: Math.round(b.z * 100) / 100 }); }
+    else {
+      const gx = near ? near.x : RUIN.x, gz = near ? near.z : RUIN.z, dx = gx - b.x, dz = gz - b.z, d = Math.hypot(dx, dz);
+      if (d > (near ? 2.2 : 0.5)) { const sp = near ? 4.1 : 2; b.x += dx / d * sp * dt; b.z += dz / d * sp * dt; }
+    }
+  }
+  if (!near) { b.hp = Math.min(b.max, b.hp + dt * 25); if (b.hp === b.max) b.hitBy = null; } // walk away and it recovers
+  b.tx = b.x; b.tz = b.z;
+}
 let foodTick = 0, lastBroadcast = 0;
 function hostSim(dt) {
   const wasNight = isNight(S.time);
-  S.time += dt / CYCLE;
+  S.time += dt / CYCLE; S.age += dt;
   if (S.time >= 1) { S.time -= 1; S.day++; feedAll(`☀️ Day ${S.day}`); }
   const night = isNight(S.time);
   if (night && !wasNight) feedAll('🌙 Night — safe inside, dangerous outside');
@@ -645,16 +811,17 @@ function hostSim(dt) {
     zombies.set(id, { id, x: Math.cos(a) * r, z: Math.sin(a) * r, hp: max, max, mesh: makeChar(0, true), wander: a, hitFlash: 0 });
   }
   if (!night && zombies.size > want && Math.random() < dt * 0.6) { // stragglers crumble at dawn
-    const e = [...zombies].find(([, z]) => Math.hypot(z.x, z.z) > R + 12);
+    const e = [...zombies].find(([, z]) => !isBrute(z) && Math.hypot(z.x, z.z) > R + 12);
     if (e) { scene.remove(e[1].mesh); zombies.delete(e[0]); }
   }
   // only players OUTSIDE the walls are prey
   const prey = [];
   if (!me.dead && Math.hypot(me.x, me.z) > R + 0.5) prey.push({ x: me.x, z: me.z });
   for (const p of peers.values()) if (p.mesh && !p.dead && Math.hypot(p.tx, p.tz) > R + 0.5) prey.push({ x: p.tx, z: p.tz });
-  simPlants(dt); simDeer(dt, R, prey);
+  simPlants(dt); simDeer(dt, R, prey); simBrute(dt, prey, nPlayers);
   const speed = (night ? 3.0 : 2.0) + Math.min(S.day * 0.08, 1.2);
   for (const z of zombies.values()) {
+    if (isBrute(z)) continue;
     let best = null, bd = night ? 22 : 12;
     for (const p of prey) { const d = Math.hypot(p.x - z.x, p.z - z.z); if (d < bd) { bd = d; best = p; } }
     let gx, gz, sp = speed;
@@ -672,7 +839,7 @@ function hostSim(dt) {
   }
   const zs = [...zombies.values()];
   for (let i = 0; i < zs.length; i++) for (let j = i + 1; j < zs.length; j++) {
-    const a = zs[i], b = zs[j]; const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz);
+    const a = zs[i], b = zs[j]; if (isBrute(a) || isBrute(b)) continue; const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz);
     if (d < 0.8 && d > 0.001) { const push = (0.8 - d) / 2; a.x -= dx / d * push; a.z -= dz / d * push; b.x += dx / d * push; b.z += dz / d * push; }
   }
 }
@@ -785,7 +952,7 @@ function attack() {
   const fx = Math.sin(me.r), fz = Math.cos(me.r);
   for (const z of huntable()) {
     const dx = z.x - me.x, dz = z.z - me.z, d = Math.hypot(dx, dz);
-    if (d < 2.9 && (dx * fx + dz * fz) / (d || 1) > 0.35) { toHost({ k: 'hit', id: z.id, dmg: 12 + S.arms * 4, kx: dx / d, kz: dz / d }); z.hitFlash = 0.2; sfx('hit'); }
+    if (d < (isBrute(z) ? 3.8 : 2.9) && (dx * fx + dz * fz) / (d || 1) > 0.35) { toHost({ k: 'hit', id: z.id, dmg: 12 + S.arms * 4, kx: dx / d, kz: dz / d }); z.hitFlash = 0.2; sfx('hit'); }
   }
 }
 // arrows: a shared stock the carvers fill up
@@ -800,18 +967,22 @@ function shoot() {
   // aim along the camera ray; find the nearest zombie it passes close to
   let hit = null, best = 40; const assist = touch ? 1.7 : 0.9; // thumbs get a little help
   for (const z of huntable()) {
-    const c = new V3(z.x, 1.1, z.z); const t = c.clone().sub(camera.position).dot(dir);
+    const big = isBrute(z), c = new V3(z.x, big ? 2.2 : 1.1, z.z); const t = c.clone().sub(camera.position).dot(dir);
     if (t < 0 || t > 45) continue;
     const off = camera.position.clone().addScaledVector(dir, t).distanceTo(c);
     const dd = Math.hypot(z.x - me.x, z.z - me.z);
-    if (off < assist && dd < best) { best = dd; hit = z; }
+    if (off < assist + (big ? 0.9 : 0) && dd < best) { best = dd; hit = z; }
   }
-  const end = hit ? new V3(hit.x, 1.2, hit.z) : camera.position.clone().addScaledVector(dir, 40);
+  const end = hit ? new V3(hit.x, isBrute(hit) ? 2.2 : 1.2, hit.z) : camera.position.clone().addScaledVector(dir, 40);
   const m = new THREE.Mesh(arrowGeo, mat(0xd9c39a)); m.position.copy(origin); m.lookAt(end); scene.add(m);
   flying.push({ m, from: origin, to: end, t: 0, dur: origin.distanceTo(end) / 45 });
   if (hit) { const d = Math.hypot(hit.x - me.x, hit.z - me.z) || 1; toHost({ k: 'hit', id: hit.id, dmg: 22 + S.arms * 4, kx: (hit.x - me.x) / d, kz: (hit.z - me.z) / d }); hit.hitFlash = 0.2; }
 }
 
+function hurt(dmg) {
+  me.hp -= dmg; me.lastHurt = now(); sfx('hurt');
+  if (me.hp <= 0) { me.hp = 0; me.dead = 4; me.inv = emptyInv(); me.sit = false; endBusy(false); feedAll(`☠️ ${me.name} was overrun`); }
+}
 function drink() {
   if (!started || me.dead || now() < (me.drinkAt || 0)) return;
   if (me.hp >= 99) return toast('Already healthy');
@@ -824,6 +995,8 @@ function nearest() {
   let best = null, bd = 2.8;
   for (const r of resources) { const d = Math.hypot(r.x - me.x, r.z - me.z) - (r.type === 'tree' ? 0.4 : 0.6); if (d < bd) { bd = d; best = { kind: 'res', r }; } }
   { const d = Math.hypot(POND.x - me.x, POND.z - me.z) - POND.r; if (me.inv.water < BUCKET && d < Math.min(bd, 1.5)) { bd = Math.max(d, 0.5); best = { kind: 'pond' }; } }
+  crates.forEach((c, i) => { if (S.loot.includes(i)) return; const d = Math.hypot(c.x - me.x, c.z - me.z) - 0.6; if (d < bd) { bd = d; best = { kind: 'crate', i }; } });
+  if (S.chest || theBrute()) { const d = Math.hypot(chest.x - me.x, chest.z - me.z) - 0.8; if (d < bd) { bd = d; best = { kind: 'chest' }; } }
   for (const s of stations) {
     if (s.id === 'fire' && !me.inv.meat && me.inv.herbs < 2) continue; // only a station when you have something to cook
     const d = Math.hypot(s.x - me.x, s.z - me.z) - (s.id === 'store' ? 2.2 : s.id === 'fire' ? 0.8 : 1.4); if (d < bd) { bd = d; best = { kind: 'st', s }; } }
@@ -844,6 +1017,8 @@ const costStr = (n) => Object.entries(n).map(([k, v]) => `${v}${ICON[k]}`).join(
 function promptText(t) {
   if (!t) return '';
   if (t.kind === 'res') { const r = t.r, def = RES_DEF[r.type]; if (now() < r.readyAt) return ''; return `[E] ${def.verb}`; }
+  if (t.kind === 'crate') return '[E] Search';
+  if (t.kind === 'chest') return S.chest ? '[E] Open the chest' : 'Locked · beat the Brute';
   if (t.kind === 'pond') return '[E] Fill bucket';
   if (t.kind === 'pot' && t.sp.pot.plant) return me.inv.water ? `[E] Water the ${t.sp.pot.plant.kind}` : 'Thirsty · bring 💧 from the pond';
   if (t.kind === 'pot') return `[E] Plant ${me.inv.flowers ? '🌼' : '🌿'} in ${t.sp.pot.by}'s ${t.sp.pot.shape || 'pot'}`;
@@ -859,6 +1034,8 @@ function promptText(t) {
 function interact() {
   if (!started || me.dead) return;
   const t = nearest(); if (!t) return;
+  if (t.kind === 'crate') { if (me.inv.scrap >= CARRY) return toast("Can't carry more scrap"); return toHost({ k: 'loot', i: t.i }); }
+  if (t.kind === 'chest') return S.chest ? toHost({ k: 'chest' }) : toast('Beat the Brute first');
   if (t.kind === 'pond') { me.inv.water = BUCKET; toast('💧 Bucket filled'); sfx('water'); return; }
   if (t.kind === 'pot' && t.sp.pot.plant) {
     if (!me.inv.water) return toast('Fetch water from the pond');
@@ -917,6 +1094,7 @@ function endBusy(ok) {
   if (ok && g.finish) g.finish();
   g.cleanup?.(); me.busy = null; $('mini').style.display = 'none';
   me.yaw = me.r; // keep looking the same way when you stand up
+  if (ok) g.next?.();
 }
 const finishKey = (e, g) => (e.code === 'Enter' || e.code === 'KeyE' || e.code === 'KeyF') && !e.repeat && g.t > 0.4;
 
@@ -968,9 +1146,48 @@ function startPottery(s) {
   g.finish = () => {
     const q = score(); pay(RECIPES.pottery.need);
     if (q < 0.15) toast('It collapsed…');
-    else { toHost({ k: 'pot', q, shape, prof: prof.map((r) => Math.round(r * 100) / 100) }); sfx('craft'); }
+    else { sfx('craft'); g.next = () => startPainting(s, { q, shape, prof: prof.map((r) => Math.round(r * 100) / 100) }); }
   };
   g.cleanup = () => { scene.remove(clay, ghost, hand); clay.geometry.dispose(); s.lump.visible = true; };
+  beginBusy(g);
+}
+
+// --- painting: hold the brush still and the turning pot draws the line for you ---
+function startPainting(s, pot) {
+  const cells = new Array(PW * PH).fill('.'), tex = paintTexture(cells, '#c27a50'), base = new V3(s.x, 0.9, s.z);
+  const clay = new THREE.Mesh(potGeo(pot.prof), mat(0xffffff, { map: tex, side: THREE.DoubleSide, flatShading: false })); clay.position.copy(base); clay.castShadow = true;
+  const brush = new THREE.Group(), tipMat = mat(0xffffff), tipM = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.07, 8), tipMat); tipM.rotation.x = -Math.PI / 2; tipM.position.z = 0.035; brush.add(tipM);
+  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.016, 0.35, 8), mat(0x8a6a42)); handle.rotation.x = Math.PI / 2; handle.position.z = 0.24; brush.add(handle); brush.visible = false;
+  scene.add(clay, brush); s.lump.visible = false;
+  const g = { type: 'painting', s, pose: fpPose(s, 1.15, 1.45, 1.55), color: 0, spin: true, last: null };
+  openPanel('Paint it', 'Hold click to paint · Space stop the wheel · E done', { done: true, touchHint: 'Hold to paint' });
+  $('miniBtns').innerHTML = `<div class="paints">${PAINTS.map((c, i) => `<button data-i="${i}" style="background:${c}">${i < S.paints ? '' : '🔒'}</button>`).join('')}<button id="pSpin">⏸</button><button id="pClear">↺</button></div>`;
+  const pick = (i) => {
+    if (i >= S.paints) return toast('🔒 Hunters can find this color in the ruins');
+    g.color = i; tipMat.color.set(PAINTS[i]); $('miniBtns').querySelectorAll('[data-i]').forEach((b) => b.classList.toggle('sel', +b.dataset.i === i));
+  };
+  const spin = () => { g.spin = !g.spin; $('pSpin').textContent = g.spin ? '⏸' : '▶'; };
+  $('miniBtns').querySelectorAll('[data-i]').forEach((b) => (b.onclick = () => { pick(+b.dataset.i); b.blur(); }));
+  $('pSpin').onclick = (e) => { spin(); e.currentTarget.blur(); }; $('pClear').onclick = (e) => { cells.fill('.'); redraw(); e.currentTarget.blur(); };
+  const redraw = () => { drawPaint(tex.userData.ctx, cells, '#c27a50'); tex.needsUpdate = true; };
+  pick(0);
+  g.down = (e) => { if (e.button === 0) { g.held = true; g.last = null; } };
+  g.up = () => { g.held = false; };
+  g.key = (e) => { if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) spin(); } else if (/^Digit[1-8]$/.test(e.code)) pick(+e.code[5] - 1); else if (finishKey(e, g)) endBusy(true); };
+  const at = new THREE.Vector2(), q = new THREE.Quaternion(), fwd = new V3(0, 0, 1);
+  const dab = (x, y, turn) => { // paint where this screen point touches the pot
+    clay.rotation.y = turn; clay.updateMatrixWorld(); ray.setFromCamera(at.set(x, y), camera); const h = ray.intersectObject(clay)[0]; if (!h) return null;
+    if (g.held) { const r = clamp(Math.floor(h.uv.y * PH), 1, PH - 1), c = Math.floor(h.uv.x * PW); for (const k of [0, 1]) cells[r * PW + (c + k) % PW] = String(g.color); }
+    return h;
+  };
+  g.tick = (dt) => {
+    const from = clay.rotation.y, to = from + (g.spin ? dt * 1.8 : 0), prev = g.last || mouseNDC, steps = g.held ? 6 : 1; let h;
+    for (let i = 1; i <= steps; i++) { const t = i / steps; h = dab(lerp(prev.x, mouseNDC.x, t), lerp(prev.y, mouseNDC.y, t), lerp(from, to, t)); } // fill gaps on quick strokes
+    s.spin.rotation.y = clay.rotation.y; g.last = mouseNDC.clone(); if (g.held) redraw();
+    brush.visible = !!h; if (h) { brush.position.copy(h.point); brush.quaternion.copy(q.setFromUnitVectors(fwd, tmp.copy(camera.position).sub(h.point).normalize())); }
+  };
+  // leaving early keeps the pot too, with whatever is on it
+  g.cleanup = () => { toHost({ k: 'pot', ...pot, paint: cells.join('') }); sfx('craft'); scene.remove(clay, brush); clay.geometry.dispose(); tex.dispose(); s.lump.visible = true; };
   beginBusy(g);
 }
 
@@ -1195,7 +1412,10 @@ function hud() {
   const outside = Math.hypot(me.x, me.z) > wallR(S);
   $('vignette').style.opacity = outside ? (night ? 0.9 : 0.45) : 0;
   $('home').style.display = outside && !me.busy ? 'block' : 'none';
-  if (outside) { const rel = Math.atan2(-me.x, -me.z) - me.yaw; $('homeArrow').style.transform = `rotate(${-rel}rad)`; $('homeDist').textContent = Math.round(Math.hypot(me.x, me.z) - wallR(S)) + 'm'; }
+  if (outside) { const rel = Math.atan2(-me.x, -me.z) - me.yaw; $('homeArrow').style.transform = `rotate(${-rel}rad)`; $('homeDist').textContent = Math.round(Math.hypot(me.x, me.z) - wallR(S)) + 'm';
+    const rx = RUIN.x - me.x, rz = RUIN.z - me.z; $('ruinArrow').style.transform = `rotate(${-(Math.atan2(rx, rz) - me.yaw)}rad)`; $('ruinDist').textContent = Math.round(Math.hypot(rx, rz)) + 'm'; }
+  const brute = theBrute(), fight = brute && !me.busy && Math.hypot(brute.x - me.x, brute.z - me.z) < 28;
+  $('boss').style.display = fight ? 'block' : 'none'; if (fight) $('boss').lastChild.firstChild.style.width = clamp(brute.hp / brute.max, 0, 1) * 100 + '%';
   setHTML('feed', feedLines.map((f) => `<div style="opacity:${clamp(1 - (now() - f.t - 7) / 2, 0, 1)}">${esc(f.msg)}</div>`).join(''));
   setHTML('toast', toastMsg); $('toast').style.opacity = now() - toastT < 1.6 ? 1 : 0;
   const pt = me.busy || me.dead ? '' : promptText(nearest());
@@ -1222,7 +1442,7 @@ function frame(tNow) {
   scene.background = sky; scene.fog.color.copy(sky);
   sun.intensity = 0.15 + daylight * 1.5; hemi.intensity = 0.3 + daylight * 0.65;
   fireLight.intensity = 10 + (1 - daylight) * 25 + Math.sin(tNow * 0.02) * 2; flame.scale.y = 1 + Math.sin(tNow * 0.015) * 0.15;
-  if (me.busy?.type !== 'pottery') stationById.pottery.spin.rotation.y += dt;
+  if (!['pottery', 'painting'].includes(me.busy?.type)) stationById.pottery.spin.rotation.y += dt;
 
   if (started) {
     const fx = Math.sin(me.yaw), fz = Math.cos(me.yaw); // camera forward (horizontal)
@@ -1240,18 +1460,15 @@ function frame(tNow) {
       if (moving) { const sp = (keys.has('ShiftLeft') || stick > 0.92 ? 8.5 : 5.5 * (stick > 0.15 ? Math.max(0.4, stick) : 1)) * dt / l; me.x += (fx * f - fz * r) * sp; me.z += (fz * f + fx * r) * sp; }
       me.x = clamp(me.x, -110, 110); me.z = clamp(me.z, -110, 110);
       for (const res of resources) if (res.type === 'tree') { const dx = me.x - res.x, dz = me.z - res.z, d = Math.hypot(dx, dz); if (d < 0.8) { me.x = res.x + dx / d * 0.8; me.z = res.z + dz / d * 0.8; } }
-      me.r = me.yaw;
+      ruinCollide(me); me.r = me.yaw;
       animChar(me.mesh, moving, dt, me.swing / 0.3); sitPose(me.mesh, me.sit);
     }
     me.swing += dt; me.swingCd -= dt;
     me.mesh.position.set(me.x, me.sit ? -0.42 : 0, me.z); me.mesh.rotation.y = me.r; me.mesh.visible = me.dead <= 0 && !me.busy;
     // the dead only reach you outside the walls
     me.hurtCd -= dt;
-    if (!me.dead && me.hurtCd <= 0) for (const z of zombies.values()) if (Math.hypot(z.x - me.x, z.z - me.z) < 1.25) {
-      me.hp -= 9; me.hurtCd = 0.7; me.lastHurt = now(); sfx('hurt');
-      if (me.hp <= 0) { me.hp = 0; me.dead = 4; me.inv = emptyInv(); me.sit = false; endBusy(false); feedAll(`☠️ ${me.name} was overrun`); }
-      break;
-    }
+    if (!me.dead && me.hurtCd <= 0) for (const z of zombies.values()) if (!isBrute(z) && Math.hypot(z.x - me.x, z.z - me.z) < 1.25) { me.hurtCd = 0.7; hurt(9); break; }
+    tickSlams(dt);
     if (!me.dead) me.hp = Math.min(100, me.hp + hpRegen() * dt);
     // camera: shoulder view, or first person at a station
     if (!!me.busy !== wasBusy) { wasBusy = !!me.busy; blendT = 0; }
@@ -1284,7 +1501,8 @@ function frame(tNow) {
     if (!amHost()) { z.x = lerp(z.x, z.tx, 1 - Math.pow(0.001, dt)); z.z = lerp(z.z, z.tz, 1 - Math.pow(0.001, dt)); }
     const m = z.mesh; const dx = z.x - ox, dz = z.z - oz;
     if (Math.hypot(dx, dz) > 0.0005) m.rotation.y = Math.atan2(dx, dz);
-    m.position.set(z.x, 0, z.z); animChar(m, true, dt * 0.6);
+    m.position.set(z.x, 0, z.z); animChar(m, !isBrute(z) || Math.hypot(dx, dz) > dt * 0.5, dt * (isBrute(z) ? 0.5 : 0.6));
+    if (z.slamAt && now() - z.slamAt < 1.35) { const t = now() - z.slamAt, up = t < BRUTE_WIND ? -1.4 - 1.6 * Math.min(1, t / 0.6) : lerp(-3, -0.5, Math.min(1, (t - BRUTE_WIND) / 0.1)); m.userData.arms.forEach((a) => (a.rotation.x = up)); }
     z.hitFlash = Math.max(0, (z.hitFlash || 0) - dt);
     m.userData.body.material.emissive.setHex(z.hitFlash > 0 ? 0x993333 : 0x000000);
   }
@@ -1307,6 +1525,8 @@ function frame(tNow) {
   }
   for (let i = chips.length - 1; i >= 0; i--) { const c = chips[i], u = c.userData; u.life -= dt; u.v.y -= 6 * dt; c.position.addScaledVector(u.v, dt); c.rotation.x += dt * 9; c.rotation.z += dt * 7; if (u.life <= 0 || c.position.y < 0) { scene.remove(c); chips.splice(i, 1); } }
   for (let i = flying.length - 1; i >= 0; i--) { const a = flying[i]; a.t += dt; a.m.position.lerpVectors(a.from, a.to, Math.min(1, a.t / a.dur)); if (a.t > a.dur + 0.5) { scene.remove(a.m); flying.splice(i, 1); } }
+  crates.forEach((c, i) => { c.mesh.userData.lid.visible = !S.loot?.includes(i); });
+  { const u = chest.mesh.userData, open = S.day < S.bruteDay && !S.chest; u.lid.rotation.x = lerp(u.lid.rotation.x, open ? -1.8 : 0, Math.min(1, dt * 5)); u.lock.visible = !open; }
   rebuildDeco(S);
   tickHover(dt);
   for (const g of growing) {
@@ -1323,7 +1543,15 @@ requestAnimationFrame(frame);
 
 // ---------- join screen ----------
 const params = new URLSearchParams(location.hash.slice(1));
-$('room').value = params.get('room') || 'camp-' + Math.random().toString(36).slice(2, 7);
+const newRoom = () => 'camp-' + Math.random().toString(36).slice(2, 7);
+const camps = savedCamps().slice(0, 3);
+$('room').value = params.get('room') || camps[0]?.room || newRoom();
+function showCamps() {
+  if (!camps.length) return;
+  $('camps').innerHTML = [...camps.map((c) => [c.room, `${esc(c.name)} · day ${c.day}`]), ['', '+ New']].map(([r, label]) => `<button data-r="${esc(r)}" class="${r === $('room').value ? 'sel' : ''}">${label}</button>`).join('');
+  $('camps').querySelectorAll('button').forEach((b) => (b.onclick = () => { $('room').value = b.dataset.r || newRoom(); showCamps(); }));
+}
+showCamps(); $('room').addEventListener('input', showCamps);
 $('name').value = localStorage.getItem('embers-name') || ['Ash', 'Rook', 'Wren', 'Moss', 'Flint', 'Ember', 'Sage', 'Birch'][Math.floor(Math.random() * 8)];
 $('join').onclick = () => {
   me.name = ($('name').value.trim() || 'Survivor').slice(0, 14); localStorage.setItem('embers-name', me.name);
@@ -1334,11 +1562,13 @@ $('join').onclick = () => {
   me.mesh = makeChar(me.color);
   document.activeElement?.blur();
   $('overlay').classList.add('hidden'); $('invite').style.display = 'block'; $('invite').style.top = '44px';
-  roomLabel = roomName; joinedAt = Date.now(); try { ac(); } catch {}
+  roomLabel = roomName; joinedAt = Date.now();
+  mySave = readJSON(campKey(roomName)); if (mySave?.S && mySave.crafts) { adoptCamp(mySave); mySave = structuredClone(packCamp()); } else mySave = null; // a copy, since the live one keeps changing
+  { const bag = readJSON(bagKey(roomName)); if (bag) for (const k in me.inv) me.inv[k] = clamp(bag[k] | 0, 0, CARRY); } try { ac(); } catch {}
   startNet(roomName);
   started = true; document.body.classList.add('playing');
   $('controls').style.display = 'block'; setTimeout(() => { if (!keys.has('Tab')) $('controls').style.display = 'none'; }, 9000);
   
-  window.__embers = { me, state: () => S, hostAct, interact, attack, nearest, zombies: () => zombies, stations, crafts: () => crafts, endBusy, camera, V3, deer: () => deer, amHost, blooming, moraleNow, joy };
+  window.__embers = { me, state: () => S, hostAct, interact, attack, nearest, zombies: () => zombies, stations, crafts: () => crafts, endBusy, camera, V3, deer: () => deer, amHost, blooming, moraleNow, joy, theBrute, RUIN, crates, chest, saveCamp, shoot, mouseNDC };
 };
 $('invite').onclick = () => { if (touch && navigator.share) { navigator.share({ title: 'Embers', url: location.href }).catch(() => {}); return; } navigator.clipboard?.writeText(location.href); $('invite').textContent = '✅ Link copied'; setTimeout(() => ($('invite').textContent = '🔗 Invite'), 2000); };
