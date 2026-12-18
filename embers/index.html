@@ -27,7 +27,10 @@
   #slots { display: flex; gap: 6px; }
   .slot { width: 52px; height: 44px; background: rgba(10,10,14,.55); border-radius: 8px; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 18px; }
   .slot b { font-size: 11px; font-weight: 600; opacity: .9; }
-  .slot.empty { opacity: .45; }
+  .slot.gear { background: rgba(120,84,30,.6); }
+  .wear { width: 28px; height: 3px; margin-top: 4px; background: rgba(0,0,0,.5); border-radius: 2px; overflow: hidden; } .wear i { display: block; height: 100%; background: #ffd27a; }
+  #rest { font-size: 13px; color: #ffe2ae; } #lampHint { display: none; font-size: 14px; } #lampHint kbd { background: #eee; color: #111; border-radius: 4px; padding: 0 6px; font-weight: 700; text-shadow: none; }
+  #miniBtns small { opacity: .7; }
 
   /* bottom-left: short-lived feed */
   #feed { bottom: 14px; left: 12px; width: 330px; font-size: 12.5px; line-height: 1.5; }
@@ -35,10 +38,11 @@
   #toast { left: 50%; bottom: 92px; transform: translateX(-50%); font-size: 14px; color: #ffd27a; transition: opacity .3s; }
 
   #prompt { left: 50%; top: 60%; transform: translateX(-50%); font-size: 15px; display: none; }
+  #prompt.pill { background: rgba(10,10,14,.6); border-radius: 16px; padding: 5px 14px; white-space: nowrap; }
   #prompt kbd { background: #eee; color: #111; border-radius: 4px; padding: 0 6px; margin-right: 6px; font-weight: 700; text-shadow: none; }
   #home { top: 42px; left: 50%; transform: translateX(-50%); font-size: 15px; background: rgba(10,10,14,.55); border-radius: 14px; padding: 3px 12px; display: none; }
   #home { white-space: nowrap; }
-  #homeArrow, #ruinArrow { display: inline-block; color: #ffd27a; font-weight: 700; }
+  #homeArrow, #ruinArrow, #lostArrow { display: inline-block; color: #ffd27a; font-weight: 700; }
   #boss { top: 78px; left: 50%; transform: translateX(-50%); display: none; font-size: 20px; white-space: nowrap; }
   #boss span { display: inline-block; width: 220px; height: 9px; background: rgba(0,0,0,.6); border-radius: 5px; overflow: hidden; vertical-align: middle; }
   #boss i { display: block; height: 100%; background: #d8502e; transition: width .2s; }
@@ -78,6 +82,7 @@
   #pad #bHit { right: 100px; bottom: 100px; }
   #pad #bBow { right: 84px; bottom: 166px; }
   #pad #bPot { right: 18px; bottom: 180px; }
+  #pad #bLamp { right: 150px; bottom: 166px; }
   #pad button.small { width: 44px; height: 44px; font-size: 18px; right: 12px; }
   #pad #bChat { top: 96px; } #pad #bSit { top: 146px; } #pad #bMute { top: 196px; }
   body.touch #top { flex-wrap: wrap; max-width: calc(100% - 20px); font-size: 12px; }
@@ -88,13 +93,13 @@
   body.touch #home { top: 72px; font-size: 13px; } body.touch #boss { top: 98px; } body.touch #boss span { width: 150px; }
   body.touch #slots { gap: 4px; }
   body.touch .slot { width: 38px; height: 40px; font-size: 16px; }
-  body.touch #hp { width: 180px; }
+  body.touch #hp { width: 180px; } body.touch #slots { flex-wrap: wrap; justify-content: center; max-width: 340px; width: max-content; }
   body.touch #mini { width: max-content; max-width: calc(100% - 20px); }
   body.touch #miniBtns button { padding: 12px; }
   body.touch #chat { top: 30%; bottom: auto; width: calc(100% - 40px); max-width: 420px; font-size: 16px; }
   body.touch #controls { width: max-content; max-width: calc(100% - 32px); }
   @media (max-height: 480px) {
-    body.touch #stick, #pad #bUse { bottom: 28px; } #pad #bHit { bottom: 32px; } #pad #bBow { bottom: 98px; } #pad #bPot { bottom: 112px; }
+    body.touch #stick, #pad #bUse { bottom: 28px; } #pad #bHit { bottom: 32px; } #pad #bBow { bottom: 98px; } #pad #bPot { bottom: 112px; } #pad #bLamp { bottom: 98px; }
     #pad #bChat { top: 48px; } #pad #bSit { top: 48px; right: 62px; } #pad #bMute { top: 48px; right: 112px; }
     body.touch #invite { top: 40px !important; } body.touch #feed { top: 80px; width: 40%; } body.touch #home { top: 42px; } body.touch #boss { top: 72px; }
     body.touch #players { top: 8px; right: 14px; max-height: 34px; overflow: hidden; }
@@ -130,21 +135,21 @@
 <div id="top" class="hud"></div>
 <div id="players" class="hud"></div>
 <button id="invite" style="display:none">🔗 Invite</button>
-<div id="hotbar" class="hud"><div id="hp"><i></i></div><div id="slots"></div></div>
+<div id="hotbar" class="hud"><div id="lampHint"><kbd>L</kbd> 🏮</div><div id="rest"></div><div id="hp"><i></i></div><div id="slots"></div></div>
 <div id="feed" class="hud"></div>
 <div id="toast" class="hud"></div>
 <div id="prompt" class="hud"></div>
 <div id="cross" class="hud"></div>
 <div id="tip" class="hud"></div>
 <input id="chat" maxlength="80" placeholder="Say something… (Enter to send, Esc to cancel)" autocomplete="off">
-<div id="home" class="hud"><span id="homeArrow">⬆</span> 🏠 <span id="homeDist"></span> &nbsp;<span id="ruinArrow">⬆</span> 🏚️ <span id="ruinDist"></span></div>
+<div id="home" class="hud"><span id="homeArrow">⬆</span> 🏠 <span id="homeDist"></span> &nbsp;<span id="ruinArrow">⬆</span> 🏚️ <span id="ruinDist"></span><span id="lostBox"> &nbsp;<span id="lostArrow">⬆</span> 📍 <span id="lostDist"></span></span></div>
 <div id="boss" class="hud">👹 <span><i></i></span></div>
 <div id="dead" class="hud">You were overrun…</div>
 <div id="controls" class="hud">
   <div class="k-only">
   <kbd>W A S D</kbd> walk · <kbd>Shift</kbd> run · <b>drag</b> to look<br>
   <b>Click</b> spear · <b>Right click</b> arrow · <kbd>Q</kbd> drink potion<br>
-  <kbd>E</kbd> gather / use · <kbd>Esc</kbd> stand up<br>
+  <kbd>E</kbd> gather / use / give · <kbd>L</kbd> put up a lantern<br>
   <kbd>Enter</kbd> chat · <kbd>C</kbd> sit · <kbd>M</kbd> mute<br>
   <b>Hover</b> anything in camp to see who made it<br>
   <small>Hold <kbd>Tab</kbd> to see this again</small></div>
@@ -157,7 +162,7 @@
 <div id="mini"><div id="miniTitle"></div><div id="miniInfo"></div><div id="miniBtns"></div><canvas id="miniCanvas" width="420" height="200"></canvas><div id="miniHint"></div>
   <div id="miniActs"><button id="actLeave">✕</button><button id="actL">⟲</button><button id="actR">⟳</button><button id="actH">👁</button><button id="actDone">✓ Done</button></div></div>
 <div id="pad"><div id="stick"><div id="nub"></div></div>
-  <button id="bUse">✋</button><button id="bHit">🗡️</button><button id="bBow">🏹</button><button id="bPot">🧪</button>
+  <button id="bUse">✋</button><button id="bHit">🗡️</button><button id="bBow">🏹</button><button id="bPot">🧪</button><button id="bLamp">🏮</button>
   <button id="bChat" class="small">💬</button><button id="bSit" class="small">🪑</button><button id="bMute" class="small">🔊</button></div>
 <div id="overlay">
   <div class="card">
@@ -171,6 +176,6 @@
     <button id="join">Enter the settlement</button>
   </div>
 </div>
-<script type="module" src="game.js?v=4"></script>
+<script type="module" src="game.js?v=5"></script>
 </body>
 </html>
