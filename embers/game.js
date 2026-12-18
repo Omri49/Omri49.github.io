@@ -381,6 +381,109 @@ function tickCat(dt, tNow) {
   u.legs.forEach((l, i) => (l.rotation.x = go ? Math.sin(u.walk + (i < 2 ? 0 : Math.PI)) * 0.6 : 0));
   u.tail.rotation.y = nap ? 1.5 : Math.sin(tNow * 0.003) * 0.5; u.tail.rotation.x = lerp(0.7, -0.05, u.down);
 }
+// ---------- survivors: hunters lead them home, and what people make at home helps them settle ----------
+const FOLK_NAMES = ['Juno', 'Tamsin', 'Oren', 'Pike', 'Marlow', 'Ines', 'Bram', 'Suki', 'Dov', 'Hazel', 'Quill', 'Nadia', 'Fenn', 'Odette', 'Koa', 'Runa'];
+const FOLK_LOOK = [[0x6f7f5a, 0x3a2a1c], [0x8a5560, 0x1d1a1a], [0x56708a, 0xa8743a], [0x8c7440, 0x6a3a22], [0x6a5a86, 0xd0c8b8], [0x4f7f78, 0x2a2320]];
+const JOBS = { garden: ['🌱', 'Waters the plants'], cook: ['🍲', 'Keeps the pot full'], fletch: ['🏹', 'Makes arrows'], wood: ['🪵', 'Gathers wood for the walls'] };
+// what would make it feel like home: [icon, words, the thing someone made (or true)]
+const LIKES = {
+  pot: ['🏺', 'a pot', () => crafts.pots.at(-1)], flowers: ['🌼', 'some flowers', () => crafts.pots.find((q) => q.plant?.kind === 'flowers' && wetOf(q) > 0)?.plant], table: ['🪑', 'a table', () => crafts.tables.at(-1)],
+  statue: ['🦉', 'a carving', () => crafts.statues.at(-1)], paint: ['🎨', 'a painted pot', () => crafts.pots.find((q) => q.paint)], song: ['🎶', 'some music', () => S.songDay && S.songDay >= S.day - 1],
+};
+const folkRoom = () => Math.min(CAPS.folk, 1 + S.level * 2), settled = (f) => !!S.happy?.[f.id];
+const pick = (a) => a[Math.floor(Math.random() * a.length)];
+let folkT = 0; const chores = {};
+function simFolk(dt, R, prey) { // host only
+  let L = S.lost;
+  if (!L && crafts.folk.length < folkRoom() && S.age > (S.lostAt ?? 45)) {
+    const a = Math.random() * 6.28, r = Math.min(92, R + 24 + Math.random() * 22), x = Math.cos(a) * r, z = Math.sin(a) * r;
+    if (Math.hypot(x - RUIN.x, z - RUIN.z) > 24 && Math.hypot(x - POND.x, z - POND.z) > POND.r + 4) {
+      const taken = crafts.folk.map((f) => f.name), have = crafts.folk.map((f) => f.job), likes = Object.keys(LIKES), missing = likes.filter((k) => !LIKES[k][2]()), free = Object.keys(JOBS).filter((j) => !have.includes(j));
+      L = S.lost = { id: 'f' + selfId.slice(0, 4) + Date.now().toString(36), name: pick(FOLK_NAMES.filter((n) => !taken.includes(n))), look: Math.floor(Math.random() * FOLK_LOOK.length), like: pick(missing.length ? missing : likes), job: pick(free.length ? free : Object.keys(JOBS)), x, z, by: null };
+      feedAll('🆘 Someone out there lit a flare');
+    }
+  }
+  if (L?.by) {
+    const p = findPlayer(L.by), px = p && (p.tx ?? p.x), pz = p && (p.tz ?? p.z), d = p ? Math.hypot(px - L.x, pz - L.z) : 99; L.t = (L.t || 0) + dt;
+    if (!p || p.dead > 0 || p.dead === true || d > 26) { L.by = null; feedAll(`🆘 ${L.name} lost sight of you and is waiting`); }
+    else {
+      if (d > 1.9) { const sp = Math.min(6, (d - 1.7) * 5) * dt; L.x += (px - L.x) / d * sp; L.z += (pz - L.z) / d * sp; ruinCollide(L); }
+      if (Math.hypot(L.x, L.z) < R - 1.5) {
+        evAll({ k: 'craft', list: 'folk', item: { id: L.id, name: L.name, look: L.look, like: L.like, job: L.job, by: L.who, day: S.day } });
+        S.lost = null; S.lostAt = S.age + CYCLE * 0.6; S.morale += 3; feedAll(`🏡 ${L.who} brought ${L.name} home`); evAll({ k: 'folk', id: L.id });
+      } else if (L.t > 4 && [...zombies.values()].some((z) => Math.hypot(z.x - L.x, z.z - L.z) < 1.3)) { L.by = null; feedAll(`😨 ${L.name} is hiding · clear the dead and try again`); }
+      else prey.push({ x: L.x, z: L.z });
+    }
+  }
+  folkT += dt; if (folkT < 2) return; const step = folkT; folkT = 0;
+  for (const f of crafts.folk) {
+    if (!settled(f)) {
+      const thing = LIKES[f.like][2](); if (!thing) continue;
+      (S.happy ||= {})[f.id] = 1; S.morale += 3; evAll({ k: 'folk', id: f.id }); feedAll(`💛 ${f.name} feels at home${thing.by ? `, thanks to ${thing.by}` : ''}`); continue;
+    }
+    chores[f.id] = (chores[f.id] || 0) + step; if (chores[f.id] < 30) continue; chores[f.id] = 0;
+    if (f.job === 'cook') S.food = Math.min(S.foodCap, S.food + 1);
+    else if (f.job === 'fletch') { if (S.arrows < 20) S.arrows++; }
+    else if (f.job === 'wood') { if (S.exWood < expandNeed(S.level).wood - 1) S.exWood++; } // never the last log: finishing a wall is for players
+    else { const dry = crafts.pots.filter((q) => q.plant && wetOf(q) < 0.5).sort((a, b) => wetOf(a) - wetOf(b))[0]; if (dry) (S.wet ||= {})[dry.id] = 1; }
+  }
+}
+function makeFolk(f) {
+  const [shirt, hair] = FOLK_LOOK[f.look % FOLK_LOOK.length], g = makeChar(shirt), u = g.userData; u.spear.removeFromParent();
+  const h = box(0.5, 0.16, 0.5, mat(hair)); h.position.y = 2; g.add(h); const back = box(0.5, 0.36, 0.12, mat(hair)); back.position.set(0, 1.82, -0.22); g.add(back);
+  for (const q of [-0.1, 0.1]) { const e = box(0.06, 0.07, 0.02, mat(0x221a16)); e.position.set(q, 1.78, 0.23); g.add(e); }
+  bake(g, [...u.legs, ...u.arms]); g.scale.setScalar(0.94); return g;
+}
+const emojiMat = (ch) => { const c = document.createElement('canvas'); c.width = c.height = 96; const x = c.getContext('2d'); x.fillStyle = 'rgba(255,255,255,.92)'; x.beginPath(); x.arc(48, 44, 38, 0, 7); x.arc(30, 84, 7, 0, 7); x.fill(); x.font = '42px system-ui'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = '#111'; x.fillText(ch, 48, 48); return new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false }); };
+const folk = new Map(); let lostMesh = null, lostId = null;
+const flare = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.5, 60, 6, 1, true), new THREE.MeshBasicMaterial({ color: 0xff5a4a, transparent: true, opacity: 0.5, fog: false, depthWrite: false, side: THREE.DoubleSide })); flare.visible = false; scene.add(flare);
+function poseFolk(g, go, sit, dt, t) {
+  const u = g.userData; u.walk += go ? dt * 10 : 0; const k = go ? Math.sin(u.walk) * 0.6 : 0; u.legs[0].rotation.x = sit ? -1.5 : k; u.legs[1].rotation.x = sit ? -1.5 : -k;
+  u.arms[0].rotation.x = sit ? -0.7 : -k; u.arms[1].rotation.x = sit ? -0.7 : u.wave > t ? -2.8 + Math.sin(t * 0.012) * 0.35 : k; g.position.y = sit ? -0.42 : 0;
+}
+function turnTo(g, dx, dz, dt) { let a = Math.atan2(dx, dz) - g.rotation.y; a = Math.atan2(Math.sin(a), Math.cos(a)); g.rotation.y += a * Math.min(1, dt * 7); }
+function folkGoal(f, i) { // like Soot: worked out from the shared clock, so everyone sees the same
+  if (isNight(S.time)) { const a = 0.5 + i * 0.785; return [Math.cos(a) * 4.6, Math.sin(a) * 4.6, 0.1, 1]; }
+  const slot = Math.floor((S.day + S.time) * CYCLE / 30 + i * 0.37), r = Math.abs(Math.imul(slot * 31 + i * 7 + 3, 2654435761) >> 8), at = (id, d) => { const q = stations.find((v) => v.id === id); return [q.x, q.z, d]; };
+  if (f.job === 'garden' && potSpots.length && r % 4) { const q = potSpots[r % potSpots.length]; return [q.x, q.z, 1.3]; }
+  const spots = { garden: [at('pottery', 3)], cook: [at('store', 4), [0, 0, 2.6]], fletch: [at('bench', 2.6), at('rack', 2.6)], wood: [at('build', 2.6), at('carve', 2.6)] }[f.job];
+  const a = r % 628 / 100; return r % 5 === 0 ? [Math.cos(a) * 8, Math.sin(a) * 8, 0.2] : spots[r % spots.length];
+}
+function tickFolk(dt, tNow) {
+  if (!started) return; const L = S.lost;
+  if (lostId !== (L?.id ?? null)) { if (lostMesh && !folk.has(lostId)) scene.remove(lostMesh); lostId = L?.id ?? null; lostMesh = L ? makeFolk(L) : null; lostMesh?.position.set(L.x, 0, L.z); }
+  flare.visible = !!L && !L.by;
+  if (L) {
+    const g = lostMesh, ox = g.position.x, oz = g.position.z, k = 1 - Math.pow(0.0005, dt); g.position.x = lerp(ox, L.x, k); g.position.z = lerp(oz, L.z, k);
+    const dx = g.position.x - ox, dz = g.position.z - oz, go = Math.hypot(dx, dz) > dt * 0.6; if (go) turnTo(g, dx, dz, dt); poseFolk(g, go, !L.by, dt, tNow);
+    flare.position.set(L.x, 30, L.z + 0.9); flare.material.opacity = (0.42 + Math.sin(tNow * 0.005) * 0.16) * clamp((Math.hypot(L.x - me.x, L.z - me.z) - 3) / 22, 0.12, 1);
+  }
+  const ids = new Set();
+  crafts.folk.forEach((f, i) => {
+    ids.add(f.id); let g = folk.get(f.id); const [gx, gz, stop, sit] = folkGoal(f, i);
+    if (!g) {
+      g = makeFolk(f); folk.set(f.id, g); const from = arrivedAt.get(f.id); if (from) g.position.set(from[0], 0, from[1]); else g.position.set(gx + stop, 0, gz);
+      const th = new THREE.Sprite(emojiMat(LIKES[f.like][0])); th.scale.setScalar(0.75); th.position.y = 2.75; g.add(th); g.userData.thought = th;
+      g.userData.tip = () => `${f.name} · brought home by ${f.by}\n` + (settled(f) ? `${JOBS[f.job][0]} ${JOBS[f.job][1]}` : `Wishes for ${LIKES[f.like][1]} ${LIKES[f.like][0]}`); hoverables.push(g);
+    }
+    const u = g.userData, p = g.position, dx = gx - p.x, dz = gz - p.z, d = Math.hypot(dx, dz), go = d > stop + (u.go ? 0.1 : 0.8); u.go = go;
+    if (go) {
+      const sp = Math.min(2.4, (d - stop) * 4) * dt; p.x += dx / d * sp; p.z += dz / d * sp; turnTo(g, dx, dz, dt);
+      const r = Math.hypot(p.x, p.z); if (r < 2.3) { const a = Math.atan2(p.z, p.x) + dt * 1.2; p.x = Math.cos(a) * 2.35; p.z = Math.sin(a) * 2.35; }
+    } else { // look at whoever is close, and wave the first time
+      const near = Math.hypot(me.x - p.x, me.z - p.z) < 3.5 && !me.dead; if (near && !sit) { turnTo(g, me.x - p.x, me.z - p.z, dt); if (!u.met) u.wave = tNow + 1600; } else turnTo(g, sit ? -p.x : dx, sit ? -p.z : dz, dt); u.met = near || (u.met && Math.hypot(me.x - p.x, me.z - p.z) < 9);
+    }
+    poseFolk(g, go, sit && !go, dt, tNow); u.thought.visible = !settled(f) && !u.bubble && Math.hypot(me.x - p.x, me.z - p.z) < 16; u.thought.position.y = 2.75 + Math.sin(tNow * 0.003 + i) * 0.06;
+  });
+  for (const [id, g] of folk) if (!ids.has(id)) { scene.remove(g); folk.delete(id); hoverables = hoverables.filter((q) => q !== g); }
+}
+const arrivedAt = new Map(); // where a newcomer was standing when they moved in, so they don't jump
+function folkSay(f) {
+  const g = folk.get(f.id); if (!g) return; g.userData.wave = performance.now() + 1200; sfx('pick', 0.6);
+  showBubble(g, settled(f) ? pick([`${f.by} found me out there. I won't forget it.`, 'First place I sleep through the night.', 'Soot sat on my lap today.', 'You can smell the fire from the trees. Smells like home.', 'Out there I only counted days. Here I forget to.']) : `${LIKES[f.like][1].replace(/^./, (c) => c.toUpperCase())} would make it feel like home ${LIKES[f.like][0]}`);
+}
+function hearts(p, y = 1.9) { for (let i = 0; i < 4; i++) { const n = new THREE.Sprite(heartMat.clone()); n.scale.setScalar(0.4); n.position.set(p.x + (Math.random() - 0.5) * 0.7, y + i * 0.22, p.z + (Math.random() - 0.5) * 0.7); n.userData = { t: 0, ph: Math.random() * 6 }; scene.add(n); rising.push(n); } }
+function onFolk(ev) { const at = folk.get(ev.id)?.position || (lostId === ev.id && lostMesh?.position); if (at) { hearts(at); if (Math.hypot(at.x - me.x, at.z - me.z) < 30) sfx('craft', 0.7); } }
 const heartMat = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'); x.font = '44px system-ui'; x.textAlign = 'center'; x.fillText('❤️', 32, 48); return new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false }); })();
 function onPet(ev) {
   const u = cat.userData; u.pal = ev.by; u.palT = u.pet = now(); sfx('purr', clamp(1 - Math.hypot(cat.position.x - me.x, cat.position.z - me.z) / 12, 0, 1));
@@ -490,9 +593,9 @@ const vidx = (dims, ix, iy, iz) => (iz * dims[1] + iy) * dims[0] + ix;
 function voxelPos(dims, ix, iy, iz, out) { return out.set((ix - (dims[0] - 1) / 2) * VS, iy * VS + VS / 2, (iz - (dims[2] - 1) / 2) * VS); }
 const voxGeo = new THREE.BoxGeometry(VS * 0.98, VS * 0.98, VS * 0.98);
 
-const noCrafts = () => ({ pots: [], statues: [], tables: [], trophies: [], gear: [], wall: [], lamps: [] });
+const noCrafts = () => ({ pots: [], statues: [], tables: [], trophies: [], gear: [], wall: [], lamps: [], folk: [] });
 let crafts = noCrafts(); let craftsVer = 0; let potCounter = 0;
-const CAPS = { pots: 18, statues: 10, tables: 8, trophies: 6, gear: 99, wall: 8, lamps: 30 };
+const CAPS = { pots: 18, statues: 10, tables: 8, trophies: 6, gear: 99, wall: 8, lamps: 30, folk: 8 };
 const RACK = 8;
 function statueMesh(st) {
   const def = CARVE[st.kind]; const d = def.dims;
@@ -554,7 +657,7 @@ function rebuildDeco(S) {
   const R = wallR(S); rebuildWall(R);
   const key = [S.level, craftsVer].join(',');
   if (key === decoKey) return; decoKey = key;
-  clearBaked(deco); potSpots = []; const hutG = new THREE.Group(); hoverables = [cat]; growing.length = 0;
+  clearBaked(deco); potSpots = []; const hutG = new THREE.Group(); hoverables = [cat, ...folk.values()]; growing.length = 0;
   const huts = Math.min(1 + S.level * 2, 16);
   for (let i = 0; i < huts; i++) {
     const [x, z] = ringSlot(i, 16, R - 3.2, 0.45);
@@ -920,6 +1023,7 @@ const WISHES = [
   ['🏹', [
     ['zombie', 'Take down a zombie', () => null],
     ['scrap', 'Bring scrap to the builders', () => (me.inv.scrap ? stationById.build : null)],
+    ['rescue', 'Follow the red flare', () => (S.lost && !S.lost.by ? S.lost : null)],
     ['lamp', 'Put up a lantern outside', () => null],
     ['loot', 'Search the ruins', () => crates[0]],
     ['brute', 'Beat the Brute', () => null],
@@ -931,7 +1035,7 @@ function did(k) {
   doneWishes.add(k); try { localStorage.setItem('embers-did', JSON.stringify([...doneWishes])); } catch {}
   if (was && !hintsOff) sfx('pick');
 }
-const DID = { pot: 'pot', carve: 'carve', plant: 'plant', lamp: 'lamp', loot: 'loot' };
+const DID = { pot: 'pot', carve: 'carve', plant: 'plant', lamp: 'lamp', loot: 'loot', lead: 'rescue' };
 function noteDeed(m) { if (DID[m.k]) did(DID[m.k]); if (m.k === 'gmake') { did('carve'); did('gift'); } if (m.k === 'build' && m.scrap) did('scrap'); }
 const marker = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.55, 4), new THREE.MeshBasicMaterial({ color: 0xffd27a, fog: false })); marker.rotation.x = Math.PI; marker.visible = false; scene.add(marker);
 function tickWishes(tNow) {
@@ -964,7 +1068,7 @@ function readJSON(k) { try { return JSON.parse(localStorage.getItem(k)); } catch
 let awayTold = false, mySave = null, offered = false, gotCrafts = false;
 const packCamp = () => ({ S, crafts: JSON.parse(JSON.stringify(crafts, (k, v) => (k === 't0' ? undefined : v))) });
 function adoptCamp(c) {
-  S = { ...freshState(), ...c.S }; delete S.sleep; crafts = { ...noCrafts(), ...c.crafts }; craftsVer++;
+  S = { ...freshState(), ...c.S }; delete S.sleep; crafts = { ...noCrafts(), ...c.crafts }; craftsVer++; if (S.lost) S.lost.by = null;
   for (const p of crafts.pots) if (p.plant) delete p.plant.t0;
 }
 function saveCamp() {
@@ -1053,6 +1157,8 @@ function toHost(msg) { noteDeed(msg); if (amHost() || !sendAct) hostAct(msg, sel
 function feedAll(msg) { pushFeed(msg); sendFeed?.(msg); }
 function evAll(ev) { handleEv(ev); sendEv?.(ev); }
 function handleEv(ev) {
+  if (ev.k === 'folk') return onFolk(ev);
+  if (ev.k === 'craft' && ev.list === 'folk' && lostMesh && lostId === ev.item.id) arrivedAt.set(ev.item.id, [lostMesh.position.x, lostMesh.position.z]);
   if (ev.k === 'pet') return onPet(ev);
   if (ev.k === 'kill' && ev.by === selfId) {
     sfx('kill'); did(String(ev.id).startsWith('brute-') ? 'brute' : 'zombie');
@@ -1092,6 +1198,9 @@ const GACTS = new Set(['gmake', 'gname', 'gtake', 'gput', 'ggive', 'gdrop', 'ghi
 function hostAct(d, from) {
   const who = nameOf(from); const q = clamp(d.q ?? 1, 0, 1); const pct = Math.round(q * 100);
   if (GACTS.has(d.k)) return gearAct(d, from, who);
+  if (d.k === 'lead') {
+    const L = S.lost; if (!L || L.by) return; L.by = pidOf(from); L.who = who; L.t = 0; return;
+  }
   if (d.k === 'pet') {
     const C = (S.cat ||= { p: {}, day: 0 }), id = pidOf(from); (C.p[id] ||= { c: 0 }).c++; C.p[id].n = who;
     if (C.day !== S.day) { C.day = S.day; S.morale++; } // a happy cat cheers the camp once a day
@@ -1259,6 +1368,7 @@ function hostSim(dt) {
   if (!me.dead && Math.hypot(me.x, me.z) > R + 0.5) prey.push({ x: me.x, z: me.z, lit: !!mine('lantern') });
   for (const p of peers.values()) if (p.mesh && !p.dead && Math.hypot(p.tx, p.tz) > R + 0.5) prey.push({ x: p.tx, z: p.tz, lit: carriedBy(p.pid).some((it) => it.kind === 'lantern') });
   simPlants(dt); simDeer(dt, R, prey); simBrute(dt, prey, nPlayers); simGear(dt, R);
+  simFolk(dt, R, prey);
   const hunted = prey.filter((p) => !lampNear(p.x, p.z, LAMP_R - 1)); // standing in lantern light is safe
   const speed = (night ? 3.0 : 2.0) + Math.min(S.day * 0.08, 1.2);
   for (const z of zombies.values()) {
@@ -1453,6 +1563,10 @@ function nearest() {
   for (const sp of potSpots) { if (sp.pot.plant ? wetOf(sp.pot) > 0.6 : !(me.inv.flowers || me.inv.herbs)) continue; const d = Math.hypot(sp.x - me.x, sp.z - me.z) - 0.6; if (d < bd) { bd = d; best = { kind: 'pot', sp }; } }
   for (const it of dropped()) { const L = logOf(it), d = Math.hypot(L.x - me.x, L.z - me.z) - 0.5; if (d < bd) { bd = d; best = { kind: 'drop', it }; } }
   const catD = cat.visible && now() - (me.petAt ?? -99) > 15 ? Math.hypot(cat.position.x - me.x, cat.position.z - me.z) : 99; if (catD < 1.3) return { kind: 'cat' };
+  if (S.lost && !S.lost.by && Math.hypot(S.lost.x - me.x, S.lost.z - me.z) < 2.8) return { kind: 'lost' };
+  if (!best || !promptText(best).startsWith('[E] ')) { // a chat beats a station you can't use yet
+    if (!me.sit) for (const f of crafts.folk) { const g = folk.get(f.id); if (g && now() - (g.userData.said ?? -99) > 12 && Math.hypot(g.position.x - me.x, g.position.z - me.z) < 2) return { kind: 'folk', f }; }
+  }
   if (!best) { // hand something over, when nothing else is in reach
     const bag = carriedBy(pid);
     if (bag.length) for (const p of peers.values()) { if (!p.mesh || !p.pid || p.dead || Math.hypot(p.x - me.x, p.z - me.z) > 2.4) continue; const theirs = carriedBy(p.pid), it = bag.find((x) => !theirs.some((y) => y.kind === x.kind)); if (it) return { kind: 'give', it, p }; }
@@ -1477,6 +1591,8 @@ function promptText(t) {
   if (t.kind === 'res') { const r = t.r, def = RES_DEF[r.type]; if (now() < r.readyAt) return ''; return `[E] ${def.verb}`; }
   if (t.kind === 'drop') return `[E] Pick up ${gearName(t.it)}`;
   if (t.kind === 'give') return `[E] Give ${CARVE[t.it.kind].icon} to ${t.p.name}`;
+  if (t.kind === 'lost') return `[E] Lead ${S.lost?.name} home`;
+  if (t.kind === 'folk') return `[E] Talk to ${t.f.name}`;
   if (t.kind === 'cat') return '[E] Pet Soot';
   if (t.kind === 'rest') return '[E] Rest by the fire';
   if (t.kind === 'crate') return '[E] Search';
@@ -1499,6 +1615,8 @@ function interact() {
   const t = nearest(); if (!t) return;
   if (t.kind === 'drop') { sfx('pick'); return toHost({ k: 'gtake', id: t.it.id }); }
   if (t.kind === 'give') return toHost({ k: 'ggive', id: t.it.id, to: t.p.pid });
+  if (t.kind === 'lost') { sfx('craft', 0.6); return toHost({ k: 'lead' }); }
+  if (t.kind === 'folk') { folk.get(t.f.id).userData.said = now(); return folkSay(t.f); }
   if (t.kind === 'cat') { me.petAt = now(); return toHost({ k: 'pet' }); }
   if (t.kind === 'rest') { me.sit = true; return; }
   if (t.kind === 'crate') { if (me.inv.scrap >= CARRY) return toast("Can't carry more scrap"); return toHost({ k: 'loot', i: t.i }); }
@@ -1958,6 +2076,8 @@ function hud() {
     const rx = RUIN.x - me.x, rz = RUIN.z - me.z; $('ruinArrow').style.transform = `rotate(${-(Math.atan2(rx, rz) - me.yaw)}rad)`; $('ruinDist').textContent = Math.round(Math.hypot(rx, rz)) + 'm';
     const lost = dropped().map((it) => { const L = logOf(it); return [Math.hypot(L.x - me.x, L.z - me.z), L]; }).sort((a, b) => a[0] - b[0])[0]; $('lostBox').style.display = lost ? 'inline' : 'none';
     if (lost) { $('lostArrow').style.transform = `rotate(${-(Math.atan2(lost[1].x - me.x, lost[1].z - me.z) - me.yaw)}rad)`; $('lostDist').textContent = Math.round(lost[0]) + 'm'; } }
+  const sos = S.lost && !S.lost.by; $('sosBox').style.display = sos ? 'inline' : 'none'; $('ruinBox').style.display = sos && touch ? 'none' : 'inline';
+  if (outside && sos) { const qx = S.lost.x - me.x, qz = S.lost.z - me.z; $('sosArrow').style.transform = `rotate(${-(Math.atan2(qx, qz) - me.yaw)}rad)`; $('sosDist').textContent = Math.round(Math.hypot(qx, qz)) + 'm'; }
   const brute = theBrute(), fight = brute && !me.busy && Math.hypot(brute.x - me.x, brute.z - me.z) < 28;
   $('boss').style.display = fight ? 'block' : 'none'; if (fight) $('boss').lastChild.firstChild.style.width = clamp(brute.hp / brute.max, 0, 1) * 100 + '%';
   setHTML('feed', feedLines.map((f) => `<div style="opacity:${clamp(1 - (now() - f.t - 7) / 2, 0, 1)}">${esc(f.msg)}</div>`).join(''));
@@ -2093,7 +2213,7 @@ function frame(tNow) {
     g.scale.set(size, size * (1 - 0.5 * u.droop), size); g.rotation.z = 0.45 * u.droop;
     if (u.dry !== dry) { u.dry = dry; g.traverse((o) => { if (!o.isMesh) return; o.userData.c ??= o.material.color.getHex(); o.material.color.setHex(dry ? 0x7d6a45 : o.userData.c); }); }
   }
-  tickSky(tt, daylight); tickCat(dt, tNow);
+  tickSky(tt, daylight); tickCat(dt, tNow); tickFolk(dt, tNow);
   updateSign(campName(), wallR(S));
   hudT -= dt; if (started && hudT <= 0) { hudT = 0.066; hud(); }
   renderer.render(scene, camera);
@@ -2132,6 +2252,6 @@ $('join').onclick = () => {
   started = true; document.body.classList.add('playing');
   $('controls').style.display = 'block'; setTimeout(() => { if (!keys.has('Tab')) $('controls').style.display = 'none'; }, 9000);
   
-  window.__embers = { me, state: () => S, hostAct, interact, attack, nearest, zombies: () => zombies, stations, crafts: () => crafts, endBusy, camera, V3, deer: () => deer, amHost, blooming, moraleNow, joy, theBrute, RUIN, crates, chest, saveCamp, shoot, mouseNDC, pid, carriedBy, mine, onRack, dropped, logOf, story, comfort, rested, placeLamp, canLamp, peers, hurt, CARVE, playNote, floaters, rising, renderer, scene, quality: () => quality, RES_DEF, resources, marker, doneWishes, cat, sunDisc, moonDisc, hostSim, leftOf };
+  window.__embers = { me, state: () => S, hostAct, interact, attack, nearest, zombies: () => zombies, stations, crafts: () => crafts, endBusy, camera, V3, deer: () => deer, amHost, blooming, moraleNow, joy, theBrute, RUIN, crates, chest, saveCamp, shoot, mouseNDC, pid, carriedBy, mine, onRack, dropped, logOf, story, comfort, rested, placeLamp, canLamp, peers, hurt, CARVE, playNote, floaters, rising, renderer, scene, quality: () => quality, RES_DEF, resources, marker, doneWishes, folk, simFolk, showBubble, cat, sunDisc, moonDisc, hostSim, leftOf };
 };
 $('invite').onclick = () => { if (touch && navigator.share) { navigator.share({ title: 'Embers', url: location.href }).catch(() => {}); return; } navigator.clipboard?.writeText(location.href); $('invite').textContent = '✅ Link copied'; setTimeout(() => ($('invite').textContent = '🔗 Invite'), 2000); };

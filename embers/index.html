@@ -42,7 +42,7 @@
   #prompt kbd { background: #eee; color: #111; border-radius: 4px; padding: 0 6px; margin-right: 6px; font-weight: 700; text-shadow: none; }
   #home { top: 42px; left: 50%; transform: translateX(-50%); font-size: 15px; background: rgba(10,10,14,.55); border-radius: 14px; padding: 3px 12px; display: none; }
   #home { white-space: nowrap; }
-  #homeArrow, #ruinArrow, #lostArrow { display: inline-block; color: #ffd27a; font-weight: 700; }
+  #homeArrow, #ruinArrow, #lostArrow, #sosArrow { display: inline-block; color: #ffd27a; font-weight: 700; }
   #boss { top: 78px; left: 50%; transform: translateX(-50%); display: none; font-size: 20px; white-space: nowrap; }
   #boss span { display: inline-block; width: 220px; height: 9px; background: rgba(0,0,0,.6); border-radius: 5px; overflow: hidden; vertical-align: middle; }
   #boss i { display: block; height: 100%; background: #d8502e; transition: width .2s; }
@@ -152,7 +152,7 @@
 <div id="cross" class="hud"></div>
 <div id="tip" class="hud"></div>
 <input id="chat" maxlength="80" placeholder="Say something… (Enter to send, Esc to cancel)" autocomplete="off">
-<div id="home" class="hud"><span id="homeArrow">⬆</span> 🏠 <span id="homeDist"></span> &nbsp;<span id="ruinArrow">⬆</span> 🏚️ <span id="ruinDist"></span><span id="lostBox"> &nbsp;<span id="lostArrow">⬆</span> 📍 <span id="lostDist"></span></span></div>
+<div id="home" class="hud"><span id="homeArrow">⬆</span> 🏠 <span id="homeDist"></span><span id="ruinBox"> &nbsp;<span id="ruinArrow">⬆</span> 🏚️ <span id="ruinDist"></span></span><span id="lostBox"> &nbsp;<span id="lostArrow">⬆</span> 📍 <span id="lostDist"></span></span><span id="sosBox"> &nbsp;<span id="sosArrow">⬆</span> 🆘 <span id="sosDist"></span></span></div>
 <div id="wishes"></div>
 <div id="notes"></div>
 <div id="boss" class="hud">👹 <span><i></i></span></div>
@@ -188,6 +188,6 @@
     <button id="join">Enter the settlement</button>
   </div>
 </div>
-<script type="module" src="game.js?v=8"></script>
+<script type="module" src="game.js?v=9"></script>
 </body>
 </html>
