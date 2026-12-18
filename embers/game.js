@@ -21,12 +21,12 @@ const now = () => performance.now() / 1000;
 const BASE_R = 16;
 const wallR = (s) => Math.min(40, BASE_R + (s.level - 1) * 4);
 const expandNeed = (lvl) => ({ wood: 8 + lvl * 4, scrap: 2 + lvl * 2 });
-const CYCLE = 150;            // seconds per full day
+const CYCLE = 480;            // seconds per full day: about 5.5 min of light, 2.5 of night
 const NIGHT_START = 0.66, NIGHT_END = 0.97;
 const isNight = (t) => t > NIGHT_START && t < NIGHT_END;
 const COLORS = ['#e8743b', '#3b9ee8', '#e8d23b', '#b03be8', '#3be87a', '#e83b6c', '#3be8d9', '#ffffff'];
 const CARRY = 12, BUCKET = 6;
-const DRY = 300;              // seconds until a watered plant wilts (two days)
+const DRY = CYCLE * 2;        // seconds until a watered plant wilts (two days)
 let touch = matchMedia('(pointer: coarse)').matches || (navigator.maxTouchPoints > 0 && Math.min(innerWidth, innerHeight) < 600);
 const setTouch = () => { touch = true; document.body.classList.add('touch'); };
 if (touch) setTouch();
@@ -324,6 +324,69 @@ const flies = new THREE.Points(new THREE.BufferGeometry().setAttribute('position
 for (let i = 0; i < EMB; i++) embPos[i * 3 + 1] = Math.random() * 4;
 for (let i = 0; i < FLY; i++) { const a = Math.random() * 6.28, r = 3 + Math.random() * 11; flyBase.push([Math.cos(a) * r, 0.6 + Math.random() * 2, Math.sin(a) * r, Math.random() * 6.28]); }
 scene.add(embers, flies);
+// sun, moon and stars ride along with the camera, so the sky itself tells the time
+const skyG = new THREE.Group(); scene.add(skyG);
+const skyDisc = (size, color) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshBasicMaterial({ color, fog: false, transparent: true, depthWrite: false })); m.renderOrder = -5; skyG.add(m); return m; };
+const sunDisc = skyDisc(15, 0xfff0b8), moonDisc = skyDisc(11, 0xe6ecff);
+for (const [x, y, k] of [[-2, 2, 2.4], [2.4, -1, 1.7], [-1, -2.8, 1.2]]) { const c = new THREE.Mesh(new THREE.PlaneGeometry(k, k), new THREE.MeshBasicMaterial({ color: 0xbcc6e0, fog: false, transparent: true, depthWrite: false })); c.position.set(x, y, 0.1); c.renderOrder = -4; moonDisc.add(c); }
+const stars = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ color: 0xffffff, size: 2, sizeAttenuation: false, fog: false, transparent: true, depthWrite: false })); stars.renderOrder = -6; skyG.add(stars);
+{ const a = []; for (let i = 0; i < 320; i++) { const u = Math.random() * Math.PI * 2, y = 0.08 + Math.random() * 0.9, q = Math.sqrt(1 - y * y); a.push(Math.cos(u) * q * 170, y * 170, Math.sin(u) * q * 170); } stars.geometry.setAttribute('position', new THREE.Float32BufferAttribute(a, 3)); }
+const lightDir = new V3(), warm = new THREE.Color(0xff9a55), white = new THREE.Color(0xffffff);
+const arc = (k, out) => { const a = clamp(k, -0.08, 1.08) * Math.PI; return out.set(Math.cos(a), Math.sin(a) * 0.8, 0.42).normalize(); }; // k: 0 rising, 1 setting
+function tickSky(t, daylight) {
+  skyG.position.copy(camera.position);
+  const dayK = (t >= NIGHT_END ? t - 1 : t) / (NIGHT_START + 0.03) + 0.04, nightK = (t - NIGHT_START) / (NIGHT_END - NIGHT_START);
+  arc(dayK, sunDisc.position).multiplyScalar(165); arc(nightK, moonDisc.position).multiplyScalar(165);
+  sunDisc.lookAt(camera.position); moonDisc.lookAt(camera.position);
+  const low = clamp(1 - Math.min(dayK, 1 - dayK) * 5, 0, 1); sunDisc.material.color.set(0xfff0b8).lerp(warm, low); sun.color.copy(white).lerp(warm, low * 0.7 * daylight);
+  sunDisc.visible = daylight > 0.02; sunDisc.material.opacity = Math.min(1, daylight * 2);
+  const mo = clamp((1 - daylight) * 1.3 - 0.2, 0, 1); moonDisc.visible = stars.visible = mo > 0.01; moonDisc.material.opacity = mo; for (const c of moonDisc.children) c.material.opacity = mo; stars.material.opacity = mo * 0.85;
+  arc(clamp(daylight > 0.02 ? dayK : nightK, 0.2, 0.8), lightDir); // kept off the horizon so shadows don't run forever
+}
+// ---------- Soot, the camp cat. Everyone works out the same spot from the shared clock ----------
+const cat = (() => {
+  const g = new THREE.Group(), fur = mat(0x4a4652), pale = mat(0xe9e2d6), eye = new THREE.MeshBasicMaterial({ color: 0xbfe86a });
+  const body = box(0.3, 0.28, 0.66, fur); body.position.y = 0.36; g.add(body); const bib = box(0.2, 0.2, 0.04, pale); bib.position.set(0, 0.34, 0.34); g.add(bib);
+  const head = box(0.3, 0.27, 0.26, fur); head.position.set(0, 0.6, 0.4); g.add(head); const nose = box(0.12, 0.08, 0.05, pale); nose.position.set(0, 0.54, 0.54); g.add(nose);
+  for (const q of [-1, 1]) { const ear = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.15, 4), fur); ear.position.set(q * 0.09, 0.79, 0.4); g.add(ear); }
+  const eyes = new THREE.Group(); for (const q of [-1, 1]) { const e = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.02), eye); e.position.set(q * 0.08, 0.64, 0.535); eyes.add(e); } g.add(eyes);
+  const tail = box(0.07, 0.07, 0.5, fur); tail.geometry.translate(0, 0, -0.25); tail.position.set(0, 0.46, -0.32); tail.rotation.x = 0.7; g.add(tail);
+  const legs = [[-0.1, 0.24], [0.1, -0.24], [0.1, 0.24], [-0.1, -0.24]].map(([x, z]) => { const l = box(0.08, 0.26, 0.08, fur); l.geometry.translate(0, -0.13, 0); l.position.set(x, 0.26, z); g.add(l); return l; });
+  bake(g, [eyes, tail, ...legs]); g.scale.setScalar(1.25); g.visible = false; scene.add(g);
+  g.userData = { legs, tail, eyes, walk: 0, pal: null, palT: -99, pet: -99, down: 0 };
+  g.userData.tip = () => { const f = catFav(); return `🐈 Soot${f ? `\nLikes ${f.n} best` : ''}`; };
+  return g;
+})();
+const catFav = () => Object.entries(S.cat?.p || {}).map(([id, v]) => ({ id, ...v })).sort((a, b) => b.c - a.c)[0];
+const findPlayer = (id) => (id === pid ? me : [...peers.values()].find((p) => p.mesh && p.pid === id));
+function catGoal() {
+  const u = cat.userData, inCamp = (p) => p && !p.dead && Math.hypot(p.x, p.z) < wallR(S) - 2;
+  if (now() - u.palT < 25) { const p = findPlayer(u.pal); if (inCamp(p)) return [p.x, p.z, 1.3]; } // tags along after being petted
+  if (isNight(S.time)) { const f = catFav(), p = f && findPlayer(f.id); return p && p.sit && Math.hypot(p.x, p.z) < 5.5 ? [p.x, p.z, 0.95] : [1.9, 1.5, 0.1]; }
+  const slot = Math.floor((S.day + S.time) * CYCLE / 40), pick = Math.abs(Math.imul(slot + 11, 2654435761) >> 8);
+  const spots = [[1.9, 1.5, 0.1], ...potSpots.map((q) => [q.x, q.z, 1.1]), ...stations.filter((q) => ['pottery', 'bench', 'carve', 'store'].includes(q.id)).map((q) => [q.x, q.z, q.id === 'store' ? 4.2 : 3])];
+  return spots[pick % spots.length];
+}
+function tickCat(dt, tNow) {
+  const u = cat.userData, p = cat.position; if (!started) return;
+  const [gx, gz, stop] = catGoal(); if (!cat.visible) { cat.visible = true; p.set(gx + stop, 0, gz); }
+  let dx = gx - p.x, dz = gz - p.z; const d = Math.hypot(dx, dz), go = d > stop + (u.moving ? 0.1 : 0.7); u.moving = go;
+  if (go) {
+    const sp = Math.min(d > 7 ? 5 : 2.6, (d - stop) * 5) * dt; p.x += dx / d * sp; p.z += dz / d * sp;
+    const r = Math.hypot(p.x, p.z); if (r < 1.9) { const a = Math.atan2(p.z, p.x) + dt * 1.6; p.x = Math.cos(a) * 1.95; p.z = Math.sin(a) * 1.95; } // around the fire, not through it
+    let turn = Math.atan2(dx, dz) - cat.rotation.y; turn = Math.atan2(Math.sin(turn), Math.cos(turn)); cat.rotation.y += turn * Math.min(1, dt * 8); u.walk += dt * (d > 7 ? 18 : 11);
+  }
+  const nap = !go && isNight(S.time) && now() - u.pet > 4; u.down = lerp(u.down, go ? 0 : 1, Math.min(1, dt * 4));
+  p.y = -0.24 * u.down; u.eyes.visible = !nap && (tNow % 4200) > 130;
+  u.legs.forEach((l, i) => (l.rotation.x = go ? Math.sin(u.walk + (i < 2 ? 0 : Math.PI)) * 0.6 : 0));
+  u.tail.rotation.y = nap ? 1.5 : Math.sin(tNow * 0.003) * 0.5; u.tail.rotation.x = lerp(0.7, -0.05, u.down);
+}
+const heartMat = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'); x.font = '44px system-ui'; x.textAlign = 'center'; x.fillText('❤️', 32, 48); return new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false }); })();
+function onPet(ev) {
+  const u = cat.userData; u.pal = ev.by; u.palT = u.pet = now(); sfx('purr', clamp(1 - Math.hypot(cat.position.x - me.x, cat.position.z - me.z) / 12, 0, 1));
+  for (let i = 0; i < 3; i++) { const n = new THREE.Sprite(heartMat.clone()); n.scale.setScalar(0.4); n.position.set(cat.position.x + (Math.random() - 0.5) * 0.6, 0.9 + i * 0.25, cat.position.z + (Math.random() - 0.5) * 0.6); n.userData = { t: 0, ph: Math.random() * 6 }; scene.add(n); rising.push(n); }
+}
+
 function tickParticles(dt, t, night) {
   for (let i = 0; i < EMB; i++) {
     let y = embPos[i * 3 + 1] + dt * (0.8 + (i % 5) * 0.25);
@@ -491,7 +554,7 @@ function rebuildDeco(S) {
   const R = wallR(S); rebuildWall(R);
   const key = [S.level, craftsVer].join(',');
   if (key === decoKey) return; decoKey = key;
-  clearBaked(deco); potSpots = []; const hutG = new THREE.Group(); hoverables = []; growing.length = 0;
+  clearBaked(deco); potSpots = []; const hutG = new THREE.Group(); hoverables = [cat]; growing.length = 0;
   const huts = Math.min(1 + S.level * 2, 16);
   for (let i = 0; i < huts; i++) {
     const [x, z] = ringSlot(i, 16, R - 3.2, 0.45);
@@ -619,6 +682,7 @@ function sfx(k, v = 1) {
     else if (k === 'hurt') { tone('sawtooth', 160, 90, 0.18, 0.15 * v); }
     else if (k === 'groan') { tone('sawtooth', 95 + Math.random() * 25, 60, 0.9, 0.05 * v); }
     else if (k === 'craft') { tone('sine', 660, 660, 0.5, 0.15 * v); tone('sine', 990, 990, 0.6, 0.12 * v, 0.12); tone('sine', 1320, 1320, 0.7, 0.08 * v, 0.24); }
+    else if (k === 'purr') { for (let i = 0; i < 14; i++) tone('triangle', 52, 44, 0.06, 0.16 * v, i * 0.075); }
     else if (k === 'water') { noise(0.35, 'bandpass', 1100, 0.3 * v); tone('sine', 420, 760, 0.18, 0.08 * v, 0.1); }
     else if (k === 'drink') { for (let i = 0; i < 3; i++) tone('sine', 300 + i * 80, 480 + i * 80, 0.1, 0.15 * v, i * 0.13); }
     else if (k === 'slam') { tone('sine', 90, 30, 0.5, 0.6 * v); noise(0.35, 'lowpass', 400, 0.7 * v); }
@@ -810,6 +874,7 @@ function playNote(i) {
 }
 let jam = 0, jamAt = 0, jamWho = new Set();
 function onNote(ev) {
+  lastNote = now();
   const i = clamp(ev.i | 0, 0, 7), inst = clamp(ev.inst | 0, 0, 2), m = ev.id === selfId ? me.mesh : peers.get(ev.id)?.mesh; if (!m) return;
   sound(inst, i, clamp(1 - Math.hypot(me.x, me.z) / 45, 0, 1));
   if (rising.length < 60) { const n = new THREE.Sprite(noteMats[i].clone()); n.scale.setScalar(0.45); n.position.set(m.position.x + (Math.random() - 0.5) * 0.6, 1.9, m.position.z + (Math.random() - 0.5) * 0.6); n.userData = { t: 0, ph: Math.random() * 6 }; scene.add(n); rising.push(n); }
@@ -899,7 +964,7 @@ function readJSON(k) { try { return JSON.parse(localStorage.getItem(k)); } catch
 let awayTold = false, mySave = null, offered = false, gotCrafts = false;
 const packCamp = () => ({ S, crafts: JSON.parse(JSON.stringify(crafts, (k, v) => (k === 't0' ? undefined : v))) });
 function adoptCamp(c) {
-  S = { ...freshState(), ...c.S }; crafts = { ...noCrafts(), ...c.crafts }; craftsVer++;
+  S = { ...freshState(), ...c.S }; delete S.sleep; crafts = { ...noCrafts(), ...c.crafts }; craftsVer++;
   for (const p of crafts.pots) if (p.plant) delete p.plant.t0;
 }
 function saveCamp() {
@@ -988,6 +1053,7 @@ function toHost(msg) { noteDeed(msg); if (amHost() || !sendAct) hostAct(msg, sel
 function feedAll(msg) { pushFeed(msg); sendFeed?.(msg); }
 function evAll(ev) { handleEv(ev); sendEv?.(ev); }
 function handleEv(ev) {
+  if (ev.k === 'pet') return onPet(ev);
   if (ev.k === 'kill' && ev.by === selfId) {
     sfx('kill'); did(String(ev.id).startsWith('brute-') ? 'brute' : 'zombie');
     const got = 1 + (Math.random() < 0.35 ? 1 : 0) + (isNight(S.time) ? 1 : 0);
@@ -1026,13 +1092,18 @@ const GACTS = new Set(['gmake', 'gname', 'gtake', 'gput', 'ggive', 'gdrop', 'ghi
 function hostAct(d, from) {
   const who = nameOf(from); const q = clamp(d.q ?? 1, 0, 1); const pct = Math.round(q * 100);
   if (GACTS.has(d.k)) return gearAct(d, from, who);
+  if (d.k === 'pet') {
+    const C = (S.cat ||= { p: {}, day: 0 }), id = pidOf(from); (C.p[id] ||= { c: 0 }).c++; C.p[id].n = who;
+    if (C.day !== S.day) { C.day = S.day; S.morale++; } // a happy cat cheers the camp once a day
+    return evAll({ k: 'pet', by: id });
+  }
   if (d.k === 'hit') {
     const z = zombies.get(d.id) || deer.get(d.id); if (!z) return;
     const kb = isBrute(z) ? 0.08 : 1.2; z.hp -= d.dmg; z.x += d.kx * kb; z.z += d.kz * kb;
     if (isBrute(z)) { (z.hitBy ||= new Set()).add(who); if (d.m) (z.hitPids ||= new Set()).add(pidOf(from)); }
     if (z.hp <= 0 && deer.has(d.id)) { scene.remove(z.mesh); deer.delete(d.id); evAll({ k: 'meat', by: from }); if (d.m) creditKill(pidOf(from), 'd', 1 / 40); }
     else if (z.hp <= 0 && isBrute(z)) {
-      scene.remove(z.mesh); zombies.delete(d.id); S.kills++; S.brutes++; S.chest = true; S.bruteDay = S.day + 2; S.morale += 4;
+      scene.remove(z.mesh); zombies.delete(d.id); S.kills++; S.brutes++; S.chest = true; S.bruteDay = S.day + 1; S.morale += 4;
       const by = [...z.hitBy].join(' & '); for (const w of z.hitPids || []) creditKill(w, 'b', 0.25);
       evAll({ k: 'kill', by: from, id: d.id }); evAll({ k: 'craft', list: 'trophies', item: { by, day: S.day } }); feedAll(`🏆 ${by} brought down the Brute!`);
     } else if (z.hp <= 0) { if (d.m) creditKill(pidOf(from), 'zk', 1 / 30); scene.remove(z.mesh); zombies.delete(d.id); S.kills++; evAll({ k: 'kill', by: from, id: d.id }); if (S.kills % 10 === 0) feedAll(`💀 ${S.kills} of the dead put down`); }
@@ -1155,9 +1226,15 @@ function simBrute(dt, people, nPlayers) {
   b.tx = b.x; b.tz = b.z;
 }
 let foodTick = 0, lastBroadcast = 0;
+let lastNote = -99, sleepT = 0;
 function hostSim(dt) {
   const wasNight = isNight(S.time);
-  S.time += dt / CYCLE; S.age += dt;
+  // when everyone rests by the fire (and nobody is playing music), the night hurries past
+  const folk = [{ x: me.x, z: me.z, sit: me.sit && !me.busy, dead: me.dead > 0 }, ...[...peers.values()].filter((p) => p.mesh).map((p) => ({ x: p.tx, z: p.tz, sit: p.sit && !p.busy, dead: p.dead }))];
+  const abed = folk.filter((p) => p.sit && !p.dead && Math.hypot(p.x, p.z) < 5.5).length;
+  sleepT = wasNight && abed === folk.length && now() - lastNote > 12 ? sleepT + dt : 0;
+  S.sleep = [abed, folk.length, sleepT > 4 ? 1 : 0];
+  S.time += dt * (S.sleep[2] ? 10 : 1) / CYCLE; S.age += dt;
   if (S.time >= 1) { S.time -= 1; S.day++; feedAll(`☀️ Day ${S.day}`); }
   const night = isNight(S.time);
   if (night && !wasNight) feedAll('🌙 Night — safe inside, dangerous outside');
@@ -1375,10 +1452,12 @@ function nearest() {
     const d = Math.hypot(s.x - me.x, s.z - me.z) - (s.id === 'store' ? 2.2 : s.id === 'fire' ? 0.8 : 1.4); if (d < bd) { bd = d; best = { kind: 'st', s }; } }
   for (const sp of potSpots) { if (sp.pot.plant ? wetOf(sp.pot) > 0.6 : !(me.inv.flowers || me.inv.herbs)) continue; const d = Math.hypot(sp.x - me.x, sp.z - me.z) - 0.6; if (d < bd) { bd = d; best = { kind: 'pot', sp }; } }
   for (const it of dropped()) { const L = logOf(it), d = Math.hypot(L.x - me.x, L.z - me.z) - 0.5; if (d < bd) { bd = d; best = { kind: 'drop', it }; } }
+  const catD = cat.visible && now() - (me.petAt ?? -99) > 15 ? Math.hypot(cat.position.x - me.x, cat.position.z - me.z) : 99; if (catD < 1.3) return { kind: 'cat' };
   if (!best) { // hand something over, when nothing else is in reach
     const bag = carriedBy(pid);
     if (bag.length) for (const p of peers.values()) { if (!p.mesh || !p.pid || p.dead || Math.hypot(p.x - me.x, p.z - me.z) > 2.4) continue; const theirs = carriedBy(p.pid), it = bag.find((x) => !theirs.some((y) => y.kind === x.kind)); if (it) return { kind: 'give', it, p }; }
-    if (atFire() && !me.sit && (me.rested || 0) < now() + 30) best = { kind: 'rest' };
+    if (catD < 2.2) return { kind: 'cat' };
+    if (atFire() && !me.sit && ((me.rested || 0) < now() + 30 || isNight(S.time))) best = { kind: 'rest' };
   }
   return best;
 }
@@ -1398,6 +1477,7 @@ function promptText(t) {
   if (t.kind === 'res') { const r = t.r, def = RES_DEF[r.type]; if (now() < r.readyAt) return ''; return `[E] ${def.verb}`; }
   if (t.kind === 'drop') return `[E] Pick up ${gearName(t.it)}`;
   if (t.kind === 'give') return `[E] Give ${CARVE[t.it.kind].icon} to ${t.p.name}`;
+  if (t.kind === 'cat') return '[E] Pet Soot';
   if (t.kind === 'rest') return '[E] Rest by the fire';
   if (t.kind === 'crate') return '[E] Search';
   if (t.kind === 'chest') return S.chest ? '[E] Open the chest' : 'Locked · beat the Brute';
@@ -1419,6 +1499,7 @@ function interact() {
   const t = nearest(); if (!t) return;
   if (t.kind === 'drop') { sfx('pick'); return toHost({ k: 'gtake', id: t.it.id }); }
   if (t.kind === 'give') return toHost({ k: 'ggive', id: t.it.id, to: t.p.pid });
+  if (t.kind === 'cat') { me.petAt = now(); return toHost({ k: 'pet' }); }
   if (t.kind === 'rest') { me.sit = true; return; }
   if (t.kind === 'crate') { if (me.inv.scrap >= CARRY) return toast("Can't carry more scrap"); return toHost({ k: 'loot', i: t.i }); }
   if (t.kind === 'chest') return S.chest ? toHost({ k: 'chest' }) : toast('Beat the Brute first');
@@ -1855,10 +1936,11 @@ function hpRegen() {
   let r = (0.5 + moraleNow() * 0.06) * (1 + 0.15 * Math.min(blooming('herbs'), 10)); if (S.food <= 0) r *= 0.3; if (Math.hypot(me.x, me.z) < wallR(S)) r *= 2; if (me.sit && Math.hypot(me.x, me.z) < 5) r *= 1.5; if (rested()) r *= 1.5; return r;
 }
 const setHTML = (id, h) => { const el = $(id); if (el._h !== h) { el._h = h; el.innerHTML = h; } };
+const leftOf = (t) => (isNight(t) ? (NIGHT_END - t) / (NIGHT_END - NIGHT_START) : 1 - ((t >= NIGHT_END ? t - 1 : t) + 1 - NIGHT_END) / (NIGHT_START + 1 - NIGHT_END)); // how much of this day or night remains
 function hud() {
   const night = isNight(S.time); const n = expandNeed(S.level);
   const grow = ((S.exWood + S.exScrap) / (n.wood + n.scrap)) * 100;
-  setHTML('top', `<span class="chip">${night ? '🌙' : '☀️'} Day ${S.day}</span>
+  setHTML('top', `<span class="chip"><span class="clock${night ? ' n' : ''}" style="--p:${Math.round(leftOf(S.time) * 50) * 2}%"><i>${night ? '🌙' : '☀️'}</i></span> Day ${S.day}</span>
     <span class="chip">🍖 ${Math.round(S.food)}</span><span class="chip">😊 ${Math.round(moraleNow())}</span><span class="chip">🏹 ${S.arrows}</span>${S.potions ? `<span class="chip">🧪 ${S.potions}</span>` : ''}
     <span class="chip">🏘️ ${S.level} <span class="mini-bar"><i style="width:${grow}%"></i></span></span>`);
   const list = [[selfId, me.name, me.color, me.busy], ...[...peers].filter(([, p]) => p.mesh).map(([id, p]) => [id, p.name, p.color, p.busy])];
@@ -1866,7 +1948,8 @@ function hud() {
   $('hp').firstChild.style.width = me.hp + '%';
   setHTML('slots', Object.entries(ICON).filter(([k]) => me.inv[k]).map(([k, ic]) => `<div class="slot">${ic}<b>${me.inv[k]}</b></div>`).join('') + carriedBy(pid).map((it) => `<div class="slot gear">${CARVE[it.kind].icon}<span class="wear"><i style="width:${Math.round((1 - (logOf(it).w || 0)) * 100)}%"></i></span></div>`).join(''));
   const left = Math.ceil((me.rested || 0) - now());
-  setHTML('rest', me.restT > 0 && me.restT < REST_T ? `Resting… ${Math.floor(me.restT / REST_T * 100)}%` : left > 0 ? `✨ ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : '');
+  const bed = S.sleep || [0, 1, 0], dozing = night && me.sit && atFire() && me.restT >= REST_T;
+  setHTML('rest', dozing && (bed[2] || bed[0] < bed[1]) ? (bed[2] ? '💤 The night drifts by' : `💤 ${bed[0]}/${bed[1]} resting · all rest to skip the night`) : me.restT > 0 && me.restT < REST_T ? `Resting… ${Math.floor(me.restT / REST_T * 100)}%` : left > 0 ? `✨ ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : '');
   const lampOk = canLamp(); $('lampHint').style.display = lampOk && !touch ? 'block' : 'none'; $('bLamp').style.display = lampOk ? '' : 'none';
   const outside = Math.hypot(me.x, me.z) > wallR(S);
   $('vignette').style.opacity = outside ? (night ? 0.9 : 0.45) : 0;
@@ -1950,7 +2033,7 @@ function frame(tNow) {
     const k = blendT < 1 ? 1 - Math.pow(0.02, dt) : 1 - Math.pow(1e-9, dt);
     camPos.lerp(wantPos, k); camLook.lerp(wantLook, k);
     camera.position.copy(camPos); camera.lookAt(camLook);
-    shadowT -= dt; if (shadowT <= 0) { shadowT = touch ? 0.08 : 0.05; renderer.shadowMap.needsUpdate = true; sun.position.set(me.x + 20, 40, me.z + 10); sun.target.position.set(me.x, 0, me.z); }
+    shadowT -= dt; if (shadowT <= 0) { shadowT = touch ? 0.08 : 0.05; renderer.shadowMap.needsUpdate = true; sun.position.set(me.x + lightDir.x * 46, lightDir.y * 46, me.z + lightDir.z * 46); sun.target.position.set(me.x, 0, me.z); }
     me.busy?.tick?.(dt); if (me.busy) me.busy.t += dt;
   }
   // peers
@@ -2010,6 +2093,7 @@ function frame(tNow) {
     g.scale.set(size, size * (1 - 0.5 * u.droop), size); g.rotation.z = 0.45 * u.droop;
     if (u.dry !== dry) { u.dry = dry; g.traverse((o) => { if (!o.isMesh) return; o.userData.c ??= o.material.color.getHex(); o.material.color.setHex(dry ? 0x7d6a45 : o.userData.c); }); }
   }
+  tickSky(tt, daylight); tickCat(dt, tNow);
   updateSign(campName(), wallR(S));
   hudT -= dt; if (started && hudT <= 0) { hudT = 0.066; hud(); }
   renderer.render(scene, camera);
@@ -2048,6 +2132,6 @@ $('join').onclick = () => {
   started = true; document.body.classList.add('playing');
   $('controls').style.display = 'block'; setTimeout(() => { if (!keys.has('Tab')) $('controls').style.display = 'none'; }, 9000);
   
-  window.__embers = { me, state: () => S, hostAct, interact, attack, nearest, zombies: () => zombies, stations, crafts: () => crafts, endBusy, camera, V3, deer: () => deer, amHost, blooming, moraleNow, joy, theBrute, RUIN, crates, chest, saveCamp, shoot, mouseNDC, pid, carriedBy, mine, onRack, dropped, logOf, story, comfort, rested, placeLamp, canLamp, peers, hurt, CARVE, playNote, floaters, rising, renderer, scene, quality: () => quality, RES_DEF, resources, marker, doneWishes };
+  window.__embers = { me, state: () => S, hostAct, interact, attack, nearest, zombies: () => zombies, stations, crafts: () => crafts, endBusy, camera, V3, deer: () => deer, amHost, blooming, moraleNow, joy, theBrute, RUIN, crates, chest, saveCamp, shoot, mouseNDC, pid, carriedBy, mine, onRack, dropped, logOf, story, comfort, rested, placeLamp, canLamp, peers, hurt, CARVE, playNote, floaters, rising, renderer, scene, quality: () => quality, RES_DEF, resources, marker, doneWishes, cat, sunDisc, moonDisc, hostSim, leftOf };
 };
 $('invite').onclick = () => { if (touch && navigator.share) { navigator.share({ title: 'Embers', url: location.href }).catch(() => {}); return; } navigator.clipboard?.writeText(location.href); $('invite').textContent = '✅ Link copied'; setTimeout(() => ($('invite').textContent = '🔗 Invite'), 2000); };
