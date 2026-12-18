@@ -69,6 +69,8 @@
   #miniCanvas { display: none; margin: 4px auto; max-width: 100%; touch-action: none; cursor: pointer; }
   .heat { position: relative; width: 220px; height: 10px; margin: 6px auto 4px; border-radius: 5px; background: linear-gradient(90deg, #7a4a4a 0 45%, #c98a2e 55%, #ffd36a 60% 66%, #c98a2e 71%, #2a1a12 85%); }
   .heat i { position: absolute; top: -3px; width: 4px; height: 16px; border-radius: 2px; background: #fff; }
+  .heatbar { width: 180px; height: 7px; margin: 6px auto 2px; border-radius: 4px; background: rgba(255,255,255,.12); overflow: hidden; } .heatbar i { display: block; height: 100%; background: linear-gradient(90deg, #7a2a1a, #ff7a2a, #ffd84a); background-size: 180px 100%; }
+  #mini #heatBtn { text-align: center; touch-action: none; user-select: none; }
   #miniActs { display: none; gap: 6px; justify-content: center; margin-top: 6px; }
   #miniActs button { min-width: 46px; height: 44px; padding: 0 14px; border: 0; border-radius: 22px; background: #3a3440; color: #eee; font-size: 15px; white-space: nowrap; touch-action: none; }
   #miniActs #actDone { background: #c9673a; }
@@ -185,6 +187,6 @@
     <button id="join">Enter the settlement</button>
   </div>
 </div>
-<script type="module" src="game.js?v=6"></script>
+<script type="module" src="game.js?v=7"></script>
 </body>
 </html>
