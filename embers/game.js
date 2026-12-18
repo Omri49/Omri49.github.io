@@ -25,7 +25,11 @@ const CYCLE = 150;            // seconds per full day
 const NIGHT_START = 0.66, NIGHT_END = 0.97;
 const isNight = (t) => t > NIGHT_START && t < NIGHT_END;
 const COLORS = ['#e8743b', '#3b9ee8', '#e8d23b', '#b03be8', '#3be87a', '#e83b6c', '#3be8d9', '#ffffff'];
-const CARRY = 12;
+const CARRY = 12, BUCKET = 6;
+const DRY = 300;              // seconds until a watered plant wilts (two days)
+let touch = matchMedia('(pointer: coarse)').matches || (navigator.maxTouchPoints > 0 && Math.min(innerWidth, innerHeight) < 600);
+const setTouch = () => { touch = true; document.body.classList.add('touch'); };
+if (touch) setTouch();
 
 // ---------- seeded rng for a shared world layout ----------
 function mulberry32(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
@@ -34,7 +38,7 @@ const rnd = mulberry32(1337);
 // ---------- renderer / scene ----------
 const canvas = $('game');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(devicePixelRatio, touch ? 1.5 : 2));
 renderer.shadowMap.enabled = true;
 const scene = new THREE.Scene();
 scene.fog = new THREE.Fog(0x9fc7e8, 30, 95);
@@ -43,10 +47,14 @@ const hemi = new THREE.HemisphereLight(0xcfe3ff, 0x4a3b2a, 0.9);
 scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffeedd, 1.6);
 sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.mapSize.set(touch ? 1024 : 2048, touch ? 1024 : 2048);
 Object.assign(sun.shadow.camera, { left: -35, right: 35, top: 35, bottom: -35, near: 1, far: 150 });
 scene.add(sun, sun.target);
-function resize() { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
+function resize() { renderer.setSize(innerWidth, innerHeight); 
+  camera.aspect = innerWidth / innerHeight;
+  camera.fov = clamp(THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(0.42) / camera.aspect)), 60, 85); // widen on tall phone screens
+  camera.updateProjectionMatrix();
+}
 addEventListener('resize', resize); resize();
 
 const mat = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, flatShading: true, ...extra });
@@ -120,6 +128,7 @@ for (let i = 0; i < 14; i++) addRes('clay', ...placeRing(24, 45, 2.0, 2.9)); // 
 for (let i = 0; i < 30; i++) addRes('flowers', ...placeRing(19, 50)); // meadows
 for (let i = 0; i < 24; i++) addRes('herbs', ...placeRing(22, 60));
 const pond = new THREE.Mesh(new THREE.CircleGeometry(7, 24), mat(0x3a6d8c, { roughness: 0.2 }));
+const POND = { x: Math.cos(2.45) * 34, z: Math.sin(2.45) * 34, r: 7 };
 pond.rotation.x = -Math.PI / 2; pond.position.set(Math.cos(2.45) * 34, 0.03, Math.sin(2.45) * 34); scene.add(pond);
 
 // ---------- settlement stations ----------
@@ -148,6 +157,40 @@ const flame = new THREE.Mesh(new THREE.ConeGeometry(0.5, 1.2, 6), mat(0xff8c1a, 
 for (let i = 0; i < 6; i++) { const s = box(0.4, 0.3, 0.4, mat(0x666666)); s.position.set(Math.cos(i) * 0.9, 0.15, Math.sin(i) * 0.9); campfire.add(s); }
 const fireLight = new THREE.PointLight(0xff8a3a, 10, 22); fireLight.position.y = 2; campfire.add(fireLight);
 scene.add(campfire);
+const fireStation = { id: 'fire', x: 0, z: 0, label: 'Campfire' }, signStation = { id: 'sign', x: 0, z: BASE_R, label: 'Sign' };
+stations.push(fireStation, signStation);
+// the settlement's name, on a board over the gate (readable from both sides)
+const sign = new THREE.Group(); scene.add(sign);
+const signCanvas = document.createElement('canvas'); signCanvas.width = 1024; signCanvas.height = 200;
+const signTex = new THREE.CanvasTexture(signCanvas); signTex.colorSpace = THREE.SRGBColorSpace;
+{
+  for (const x of [-2.9, 2.9]) { const post = box(0.35, 4.6, 0.35, mat(0x5a3d22)); post.position.set(x, 2.3, 0); sign.add(post); }
+  const board = box(6, 1.2, 0.16, mat(0x7a5230)); board.position.y = 4; sign.add(board);
+  for (const side of [1, -1]) {
+    const f = new THREE.Mesh(new THREE.PlaneGeometry(5.9, 1.15), new THREE.MeshStandardMaterial({ map: signTex, emissive: 0xffffff, emissiveMap: signTex, emissiveIntensity: 0.25 }));
+    f.position.set(0, 4, side * 0.09); if (side < 0) f.rotation.y = Math.PI; sign.add(f);
+  }
+}
+let signKey = '';
+function updateSign(name, R) {
+  const key = name + '|' + R; if (key === signKey) return; signKey = key;
+  sign.position.z = signStation.z = R;
+  const x = signCanvas.getContext('2d'); x.fillStyle = '#7a5230'; x.fillRect(0, 0, 1024, 200);
+  x.strokeStyle = 'rgba(40,20,8,.35)'; x.lineWidth = 4; for (const y of [52, 100, 148]) { x.beginPath(); x.moveTo(0, y); x.lineTo(1024, y + 4); x.stroke(); }
+  let px = 116; do { px -= 6; x.font = `bold ${px}px Georgia, serif`; } while (x.measureText(name).width > 960 && px > 30);
+  x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = '#ffe2ae'; x.fillText(name, 512, 104); signTex.needsUpdate = true;
+}
+function makeDeer() {
+  const g = new THREE.Group(), brown = mat(0x9a6a3c);
+  const body = box(0.5, 0.55, 1.2, mat(0x9a6a3c)); body.position.y = 1; g.add(body);
+  const neck = box(0.25, 0.65, 0.28, brown); neck.position.set(0, 1.45, 0.6); neck.rotation.x = 0.4; g.add(neck);
+  const head = box(0.28, 0.28, 0.5, brown); head.position.set(0, 1.8, 0.85); g.add(head);
+  const tail = box(0.14, 0.2, 0.1, mat(0xf2e6d0)); tail.position.set(0, 1.15, -0.64); g.add(tail);
+  for (const sx of [-1, 1]) for (const [len, y, tilt] of [[0.5, 2.1, 0.5], [0.28, 2.2, 1.1]]) { const a = box(0.05, len, 0.05, mat(0xd9c7a0)); a.position.set(sx * 0.2, y, 0.75); a.rotation.z = -sx * tilt; g.add(a); }
+  const legs = [];
+  for (const [x, z] of [[-0.17, 0.45], [0.17, -0.45], [0.17, 0.45], [-0.17, -0.45]]) { const l = box(0.12, 0.75, 0.12, brown); l.geometry.translate(0, -0.37, 0); l.position.set(x, 0.75, z); g.add(l); legs.push(l); }
+  g.userData = { legs, body, walk: 0 }; scene.add(g); return g;
+}
 const EMB = 40, FLY = 60;
 const embPos = new Float32Array(EMB * 3), flyPos = new Float32Array(FLY * 3), flyBase = [];
 const embers = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(embPos, 3)),
@@ -284,9 +327,9 @@ function rebuildDeco(S) {
     const [x, z] = avenueSlot(i);
     const g = new THREE.Group(); g.position.set(x, 0, z); g.scale.setScalar(1.35);
     const p = new THREE.Mesh(potGeo(pt.p), mat([0xb0704a, 0xc98a5a, 0x9c5a3a][i % 3], { side: THREE.DoubleSide })); p.castShadow = true; g.add(p);
-    if (pt.plant) { const pm = plantMesh(pt.plant, pt.p[POT_N - 1]); g.add(pm); if (pm.userData.t0) growing.push(pm); }
+    if (pt.plant) { const pm = plantMesh(pt.plant, pt.p[POT_N - 1]); g.add(pm); pm.userData.pot = pt; growing.push(pm); }
     const name = (pt.shape || 'pot').replace(/^./, (c) => c.toUpperCase());
-    g.userData.tip = () => `🏺 ${name} · made by ${pt.by}${pctStr(pt.q)}\n` + (pt.plant ? (pt.plant.kind === 'flowers' ? `🌼 Flowers planted by ${pt.plant.by}` : `🌿 Herbs planted by ${pt.plant.by}`) : 'Empty — plant 🌼 or 🌿 from the wild');
+    g.userData.tip = () => `🏺 ${name} · made by ${pt.by}${pctStr(pt.q)}\n` + (pt.plant ? (pt.plant.kind === 'flowers' ? `🌼 Flowers planted by ${pt.plant.by}` : `🌿 Herbs planted by ${pt.plant.by}`) + (wetOf(pt) <= 0 ? '\n🥀 Wilted · needs water' : '') : 'Empty — plant 🌼 or 🌿 from the wild');
     deco.add(g); hoverables.push(g); potSpots.push({ x, z, pot: pt });
   });
   crafts.tables.forEach((tb, i) => {
@@ -379,20 +422,31 @@ function sfx(k, v = 1) {
     else if (k === 'hurt') { tone('sawtooth', 160, 90, 0.18, 0.15 * v); }
     else if (k === 'groan') { tone('sawtooth', 95 + Math.random() * 25, 60, 0.9, 0.05 * v); }
     else if (k === 'craft') { tone('sine', 660, 660, 0.5, 0.15 * v); tone('sine', 990, 990, 0.6, 0.12 * v, 0.12); tone('sine', 1320, 1320, 0.7, 0.08 * v, 0.24); }
+    else if (k === 'water') { noise(0.35, 'bandpass', 1100, 0.3 * v); tone('sine', 420, 760, 0.18, 0.08 * v, 0.1); }
+    else if (k === 'drink') { for (let i = 0; i < 3; i++) tone('sine', 300 + i * 80, 480 + i * 80, 0.1, 0.15 * v, i * 0.13); }
+    else if (k === 'sizzle') { noise(0.5, 'highpass', 3500, 0.14 * v); }
     else if (k === 'store') { tone('triangle', 440, 520, 0.12, 0.12 * v); tone('triangle', 660, 700, 0.15, 0.1 * v, 0.08); }
   } catch {}
 }
 
 function sitPose(g, sit) { if (sit) { g.userData.legs.forEach((l) => (l.rotation.x = -1.5)); } }
 // ---------- local player ----------
-const emptyInv = () => ({ wood: 0, berries: 0, clay: 0, scrap: 0, flowers: 0, herbs: 0 });
+const emptyInv = () => ({ wood: 0, berries: 0, clay: 0, scrap: 0, flowers: 0, herbs: 0, water: 0, meat: 0 });
 const me = { name: '', color: COLORS[0], x: 0, z: 2, r: 0, yaw: Math.PI, pitch: 0.35, hp: 100, inv: emptyInv(), sit: false, swing: 9, swingCd: 0, hurtCd: 0, lastHurt: -99, dead: 0, busy: null, mesh: null };
 
 // ---------- shared settlement state (authoritative on host) ----------
-const freshState = () => ({ herbs: 0, flowers: 0, day: 1, time: 0.2, food: 30, foodCap: 60, morale: 10, arms: 0, arrows: 0, tables: 0, pots: 0, statues: 0, forged: 0, kills: 0, level: 1, exWood: 0, exScrap: 0 });
+const freshState = () => ({ name: '', potions: 0, wet: {}, day: 1, time: 0.2, food: 30, foodCap: 60, morale: 10, arms: 0, arrows: 0, tables: 0, pots: 0, statues: 0, forged: 0, kills: 0, level: 1, exWood: 0, exScrap: 0 });
 let S = freshState();
 const zombies = new Map();      // id -> {id,x,z,hp,max,tx,tz,mesh,wander,hitFlash}
+const deer = new Map();         // same shape as zombies, but they run away
 let zid = 0;
+const huntable = () => [...zombies.values(), ...deer.values()];
+const wetOf = (pot) => S.wet?.[pot.id] ?? 1;                 // 1 = just watered, 0 = wilted
+const blooming = (kind) => crafts.pots.filter((p) => p.plant?.kind === kind && wetOf(p) > 0).length;
+const wiltedFlowers = () => crafts.pots.filter((p) => p.plant?.kind === 'flowers' && wetOf(p) <= 0).length;
+const moraleNow = () => Math.max(0, S.morale - 3 * wiltedFlowers());
+let roomLabel = 'Camp';
+const campName = () => S.name || roomLabel;
 
 // ---------- networking ----------
 let room = null, hostId = selfId;
@@ -406,8 +460,20 @@ function electHost() {
   c.sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : 1)); hostId = c[0][1];
 }
 
+let welcomed = false;
+function syncMobs(map, list, make) {
+  const seen = new Set();
+  for (const [i, x, z, hp, max] of list) {
+    seen.add(i); let m = map.get(i);
+    // a heading is set so these keep moving if this player becomes host later
+    if (!m) { m = { id: i, x, z, hp, max, mesh: make(), hitFlash: 0, wander: Math.random() * 6.28 }; map.set(i, m); }
+    if (hp < m.hp) m.hitFlash = 0.2;
+    Object.assign(m, { tx: x, tz: z, hp, max });
+  }
+  for (const [i, m] of map) if (!seen.has(i)) { scene.remove(m.mesh); map.delete(i); }
+}
 function startNet(roomName) {
-  try { room = joinRoom({ appId: 'embers-settlement-poc-v1' }, roomName); }
+  try { room = joinRoom({ appId: 'embers-settlement-poc-v2' }, roomName); }
   catch (e) { console.warn('P2P unavailable, playing solo', e); return; }
   let getP, getW, getAct, getFeed, getEv;
   [sendP, getP] = room.makeAction('p');
@@ -436,14 +502,8 @@ function startNet(roomName) {
   getW((d, id) => {
     if (id !== hostId) return;
     S = d.S;
-    const seen = new Set();
-    for (const [i, x, z, hp, max] of d.z) {
-      seen.add(i); let zz = zombies.get(i);
-      if (!zz) { zz = { id: i, x, z, hp, max, mesh: makeChar(0, true), hitFlash: 0 }; zombies.set(i, zz); }
-      if (hp < zz.hp) zz.hitFlash = 0.2;
-      Object.assign(zz, { tx: x, tz: z, hp, max });
-    }
-    for (const [i, zz] of zombies) if (!seen.has(i)) { scene.remove(zz.mesh); zombies.delete(i); }
+    syncMobs(zombies, d.z, () => makeChar(0, true)); syncMobs(deer, d.d || [], makeDeer);
+    if (!welcomed) { welcomed = true; pushFeed(`🪧 Welcome to ${campName()}`); }
   });
   getAct((d, id) => { if (amHost()) hostAct(d, id); });
   getFeed((d) => pushFeed(d));
@@ -463,7 +523,16 @@ function handleEv(ev) {
     const list = (crafts[ev.list] ||= []); list.push(ev.item); if (list.length > CAPS[ev.list]) list.shift(); craftsVer++;
   } else if (ev.k === 'plant') {
     const pot = crafts.pots.find((x) => x.id === ev.id); if (pot) { pot.plant = { ...ev.plant, t0: now() }; craftsVer++; }
-  } else if (ev.k === 'allcrafts') { crafts = { pots: [], statues: [], tables: [], ...ev.crafts }; craftsVer++; }
+  } else if (ev.k === 'allcrafts') { 
+    crafts = { pots: [], statues: [], tables: [], ...ev.crafts }; craftsVer++;
+    for (const p of crafts.pots) if (p.plant) delete p.plant.t0; // growth timer belongs to the sender's clock
+  } else if (ev.k === 'meat' && ev.by === selfId) {
+    me.inv.meat = Math.min(CARRY, me.inv.meat + 2); toast('+2 meat · cook it at the campfire'); sfx('pick');
+  } else if (ev.k === 'heal' && ev.to === selfId) {
+    if (!me.dead) me.hp = Math.min(100, me.hp + 50); toast('🧪 +50 health'); sfx('drink');
+  } else if (ev.k === 'feast') {
+    if (!me.dead && Math.hypot(me.x, me.z) < wallR(S)) { me.hp = Math.min(100, me.hp + 15 + 25 * ev.q); toast('🍖 A warm meal for everyone'); sfx('store'); }
+  }
 }
 
 // ---------- host simulation ----------
@@ -471,9 +540,10 @@ function nameOf(id) { return id === selfId ? me.name : peers.get(id)?.name || 'S
 function hostAct(d, from) {
   const who = nameOf(from); const q = clamp(d.q ?? 1, 0, 1); const pct = Math.round(q * 100);
   if (d.k === 'hit') {
-    const z = zombies.get(d.id); if (!z) return;
+    const z = zombies.get(d.id) || deer.get(d.id); if (!z) return;
     z.hp -= d.dmg; z.x += d.kx * 1.2; z.z += d.kz * 1.2;
-    if (z.hp <= 0) { scene.remove(z.mesh); zombies.delete(d.id); S.kills++; evAll({ k: 'kill', by: from, id: d.id }); if (S.kills % 10 === 0) feedAll(`💀 ${S.kills} of the dead put down`); }
+    if (z.hp <= 0 && deer.has(d.id)) { scene.remove(z.mesh); deer.delete(d.id); evAll({ k: 'meat', by: from }); }
+    else if (z.hp <= 0) { scene.remove(z.mesh); zombies.delete(d.id); S.kills++; evAll({ k: 'kill', by: from, id: d.id }); if (S.kills % 10 === 0) feedAll(`💀 ${S.kills} of the dead put down`); }
   } else if (d.k === 'shot') {
     S.arrows = Math.max(0, S.arrows - 1);
   } else if (d.k === 'deposit') {
@@ -490,9 +560,22 @@ function hostAct(d, from) {
   } else if (d.k === 'plant') {
     const pot = crafts.pots.find((x) => x.id === d.id); if (!pot || pot.plant) return;
     const flowers = d.kind === 'flowers';
-    if (flowers) { S.flowers++; S.morale += 3; } else S.herbs++;
+    if (flowers) S.morale += 3;
+    S.wet[d.id] = 1;
     evAll({ k: 'plant', id: d.id, plant: { kind: flowers ? 'flowers' : 'herbs', by: who, color: d.color | 0 } });
     feedAll(flowers ? `🌼 ${who} planted flowers in ${pot.by}'s ${pot.shape || 'pot'}` : `🌿 ${who} planted herbs — the camp heals faster`);
+  } else if (d.k === 'water') {
+    const pot = crafts.pots.find((x) => x.id === d.id); if (!pot?.plant) return;
+    S.wet[d.id] = 1; feedAll(`💧 ${who} watered ${pot.plant.by}'s ${pot.plant.kind}`);
+  } else if (d.k === 'cook') {
+    if (d.kind === 'meat') {
+      S.food = Math.min(S.foodCap, S.food + 6 + q * 14); S.morale += 1 + q;
+      evAll({ k: 'feast', q }); feedAll(`🍖 ${who} cooked venison · the camp eats`);
+    } else { const n = q > 0.65 ? 2 : 1; S.potions += n; feedAll(`🧪 ${who} brewed ${n} potion${n > 1 ? 's' : ''}`); }
+  } else if (d.k === 'drink') {
+    if (S.potions > 0) { S.potions--; evAll({ k: 'heal', to: from }); }
+  } else if (d.k === 'name') {
+    const nm = String(d.name || '').trim().slice(0, 22); if (nm) { S.name = nm; feedAll(`🪧 ${who} named this place ${nm}`); }
   } else if (d.k === 'forge') {
     S.forged++; S.arms += 0.5 + q * 0.8;
     feedAll(`⚒️ ${who} forged spearheads · ${pct}%`);
@@ -514,6 +597,34 @@ function hostAct(d, from) {
   }
 }
 
+let wetTick = 0;
+function simPlants(dt) {
+  wetTick += dt; if (wetTick < 2) return; const step = wetTick / DRY; wetTick = 0;
+  const wet = {};
+  for (const p of crafts.pots) if (p.plant) {
+    const was = wetOf(p); wet[p.id] = Math.max(0, Math.round((was - step) * 1e4) / 1e4);
+    if (was > 0 && wet[p.id] === 0) feedAll(`🥀 ${p.plant.by}'s ${p.plant.kind} need water`);
+  }
+  S.wet = wet;
+}
+function simDeer(dt, R, people) {
+  if (deer.size < 5 && Math.random() < dt * 0.4) {
+    const a = Math.random() * 6.28, r = R + 14 + Math.random() * 30, id = 'd' + selfId.slice(0, 4) + (zid++);
+    deer.set(id, { id, x: Math.cos(a) * r, z: Math.sin(a) * r, hp: 22, max: 22, mesh: makeDeer(), wander: a, hitFlash: 0, scared: 0 });
+  }
+  for (const d of deer.values()) {
+    let near = null, nd = 9; for (const p of people) { const q = Math.hypot(p.x - d.x, p.z - d.z); if (q < nd) { nd = q; near = p; } }
+    if (near || d.hp < (d.seenHp ?? d.hp)) d.scared = 2;
+    d.seenHp = d.hp;
+    if (near) d.wander = Math.atan2(d.z - near.z, d.x - near.x);
+    d.scared = (d.scared || 0) - dt; d.wander += (Math.random() - 0.5) * dt * 2;
+    const sp = d.scared > 0 ? 6.8 : Math.sin(simLast / 2500 + d.wander) > 0.2 ? 1.2 : 0; // bolts slower than a sprint, else grazes
+    d.x += Math.cos(d.wander) * sp * dt; d.z += Math.sin(d.wander) * sp * dt;
+    const r = Math.hypot(d.x, d.z), lo = R + 2, hi = 95;
+    if (r < lo || r > hi) { const k = (r < lo ? lo : hi) / r; d.x *= k; d.z *= k; d.wander = Math.atan2(d.z, d.x) + (r < lo ? 0 : Math.PI); }
+    d.tx = d.x; d.tz = d.z;
+  }
+}
 let foodTick = 0, lastBroadcast = 0;
 function hostSim(dt) {
   const wasNight = isNight(S.time);
@@ -541,6 +652,7 @@ function hostSim(dt) {
   const prey = [];
   if (!me.dead && Math.hypot(me.x, me.z) > R + 0.5) prey.push({ x: me.x, z: me.z });
   for (const p of peers.values()) if (p.mesh && !p.dead && Math.hypot(p.tx, p.tz) > R + 0.5) prey.push({ x: p.tx, z: p.tz });
+  simPlants(dt); simDeer(dt, R, prey);
   const speed = (night ? 3.0 : 2.0) + Math.min(S.day * 0.08, 1.2);
   for (const z of zombies.values()) {
     let best = null, bd = night ? 22 : 12;
@@ -567,7 +679,8 @@ function hostSim(dt) {
 function broadcastWorld() {
   if (!sendW) return;
   const zr = (n) => Math.round(n * 100) / 100;
-  sendW({ S, z: [...zombies.values()].map((z) => [z.id, zr(z.x), zr(z.z), Math.round(z.hp), z.max]) });
+  const pack = (m) => [...m.values()].map((z) => [z.id, zr(z.x), zr(z.z), Math.round(z.hp), z.max]);
+  sendW({ S, z: pack(zombies), d: pack(deer) });
 }
 let simLast = performance.now(), lastSendP = 0;
 setInterval(() => { // timer, not rAF, so the host keeps simulating in a background tab
@@ -592,14 +705,15 @@ addEventListener('keydown', (e) => {
   if (!started) return;
   if (me.busy) { if (e.code === 'Escape') endBusy(false); else me.busy.key?.(e); return; }
   if (e.code === 'Enter') { e.preventDefault(); openChat(); return; }
+  if (e.code === 'KeyQ' && !e.repeat) drink();
   if (e.code === 'KeyC' && !e.repeat) me.sit = !me.sit;
-  if (e.code === 'KeyE' && !e.repeat) interact();
+  if (e.code === 'KeyE' && !e.repeat) { e.preventDefault(); interact(); } // or the E lands in the naming box
   if (e.code === 'Space') { e.preventDefault(); attack(); }
   if (e.code === 'Tab') { e.preventDefault(); $('controls').style.display = 'block'; }
   if (e.code === 'KeyM') { muted = !muted; toast(muted ? '🔇 Muted' : '🔊 Sound on'); }
 });
 addEventListener('keyup', (e) => { keys.delete(e.code); me.busy?.keyup?.(e); if (e.code === 'Tab') $('controls').style.display = 'none'; });
-addEventListener('blur', () => keys.clear());
+addEventListener('blur', () => { keys.clear(); resetTouch(); });
 addEventListener('mousemove', (e) => {
   mouseNDC.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
   if (!me.busy && (locked() || drag)) {
@@ -621,11 +735,55 @@ addEventListener('mouseup', (e) => {
   drag = null;
 });
 
+// ---------- touch: left thumb walks, right thumb looks, buttons act ----------
+const joy = { id: null, x: 0, y: 0, ox: 0, oy: 0 }; let lookT = null, craftT = null;
+function resetTouch() { joy.id = null; joy.x = joy.y = 0; lookT = craftT = drag = null; $('nub').style.transform = ''; $('stick').style.cssText = ''; }
+const setNDC = (t) => mouseNDC.set((t.clientX / innerWidth) * 2 - 1, -(t.clientY / innerHeight) * 2 + 1);
+canvas.addEventListener('touchstart', (e) => {
+  e.preventDefault(); if (!touch) setTouch(); if (!started) return;
+  if (document.activeElement === $('chat')) closeChat();
+  for (const t of e.changedTouches) {
+    if (me.busy) { if (craftT === null) { craftT = t.identifier; setNDC(t); me.busy.down?.({ button: 0, clientX: t.clientX }); } continue; }
+    if (joy.id === null && t.clientX < innerWidth * 0.45 && t.clientY > innerHeight * 0.35) {
+      Object.assign(joy, { id: t.identifier, ox: t.clientX, oy: t.clientY }); $('stick').style.cssText = `left:${t.clientX - 55}px;top:${t.clientY - 55}px;bottom:auto;opacity:1`;
+    } else if (!lookT) lookT = { id: t.identifier, x: t.clientX, y: t.clientY, moved: 0 };
+  }
+}, { passive: false });
+canvas.addEventListener('touchmove', (e) => {
+  e.preventDefault();
+  for (const t of e.changedTouches) {
+    if (t.identifier === craftT) { setNDC(t); me.busy?.move?.({ clientX: t.clientX }); }
+    else if (t.identifier === joy.id) {
+      let dx = (t.clientX - joy.ox) / 48, dy = (t.clientY - joy.oy) / 48; const l = Math.hypot(dx, dy); if (l > 1) { dx /= l; dy /= l; }
+      joy.x = dx; joy.y = dy; $('nub').style.transform = `translate(${dx * 38}px,${dy * 38}px)`;
+    } else if (lookT && t.identifier === lookT.id) {
+      const dx = t.clientX - lookT.x, dy = t.clientY - lookT.y; lookT.x = t.clientX; lookT.y = t.clientY; lookT.moved += Math.abs(dx) + Math.abs(dy);
+      me.yaw -= dx * 0.007; me.pitch = clamp(me.pitch + dy * 0.005, -0.25, 1.1);
+      if (lookT.moved > 8) mouseNDC.set(9, 9); // looking around hides the "who made this" note
+    }
+  }
+}, { passive: false });
+function touchEnd(e) {
+  for (const t of e.changedTouches) {
+    if (t.identifier === craftT) { craftT = null; me.busy?.up?.({ button: 0 }); }
+    else if (t.identifier === joy.id) { joy.id = null; joy.x = joy.y = 0; $('nub').style.transform = ''; $('stick').style.cssText = ''; }
+    else if (lookT && t.identifier === lookT.id) { if (lookT.moved <= 8) setNDC(t); lookT = null; } // a tap on something shows its maker
+  }
+}
+canvas.addEventListener('touchend', touchEnd); canvas.addEventListener('touchcancel', touchEnd);
+const press = (id, fn) => $(id).addEventListener('pointerdown', (e) => { e.preventDefault(); if (started) fn(); });
+press('bHit', () => attack()); press('bBow', () => shoot()); press('bPot', () => drink());
+press('bSit', () => { if (!me.busy) me.sit = !me.sit; }); press('bMute', () => { muted = !muted; $('bMute').textContent = muted ? '🔇' : '🔊'; });
+for (const [id, fn] of [['bUse', () => interact()], ['bChat', () => openChat()]]) $(id).addEventListener('click', () => started && fn()); // real clicks, so phones allow the keyboard
+press('actDone', () => { if (me.busy?.t > 0.4) endBusy(true); }); press('actLeave', () => endBusy(false)); press('actH', () => me.busy?.key?.({ code: 'KeyH' }));
+for (const [id, code] of [['actL', 'KeyA'], ['actR', 'KeyD']]) { press(id, () => keys.add(code)); for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) $(id).addEventListener(ev, () => keys.delete(code)); }
+$('miniCanvas').addEventListener('pointerdown', (e) => { e.preventDefault(); me.busy?.down?.({ button: 0 }); });
+
 function attack() {
   if (!started || me.dead || me.swingCd > 0 || me.busy) return;
   me.swing = 0; me.swingCd = 0.45; sfx('swing');
   const fx = Math.sin(me.r), fz = Math.cos(me.r);
-  for (const z of zombies.values()) {
+  for (const z of huntable()) {
     const dx = z.x - me.x, dz = z.z - me.z, d = Math.hypot(dx, dz);
     if (d < 2.9 && (dx * fx + dz * fz) / (d || 1) > 0.35) { toHost({ k: 'hit', id: z.id, dmg: 12 + S.arms * 4, kx: dx / d, kz: dz / d }); z.hitFlash = 0.2; sfx('hit'); }
   }
@@ -634,19 +792,19 @@ function attack() {
 const flying = [];
 const arrowGeo = new THREE.CylinderGeometry(0.025, 0.025, 0.9, 4); arrowGeo.rotateX(Math.PI / 2);
 function shoot() {
-  if (me.dead || me.swingCd > 0) return;
+  if (!started || me.busy || me.dead || me.swingCd > 0) return;
   if (S.arrows <= 0) return toast('No arrows — carve some at the stump');
-  me.swingCd = 0.6; S.arrows--; toHost({ k: 'shot' }); sfx('shoot');
+  me.swingCd = 0.6; if (!amHost()) S.arrows--; toHost({ k: 'shot' }); sfx('shoot'); // the host counts its own shot in hostAct
   const dir = new V3(); camera.getWorldDirection(dir);
   const origin = new V3(me.x, 1.4, me.z);
   // aim along the camera ray; find the nearest zombie it passes close to
-  let hit = null, best = 40;
-  for (const z of zombies.values()) {
+  let hit = null, best = 40; const assist = touch ? 1.7 : 0.9; // thumbs get a little help
+  for (const z of huntable()) {
     const c = new V3(z.x, 1.1, z.z); const t = c.clone().sub(camera.position).dot(dir);
     if (t < 0 || t > 45) continue;
     const off = camera.position.clone().addScaledVector(dir, t).distanceTo(c);
     const dd = Math.hypot(z.x - me.x, z.z - me.z);
-    if (off < 0.9 && dd < best) { best = dd; hit = z; }
+    if (off < assist && dd < best) { best = dd; hit = z; }
   }
   const end = hit ? new V3(hit.x, 1.2, hit.z) : camera.position.clone().addScaledVector(dir, 40);
   const m = new THREE.Mesh(arrowGeo, mat(0xd9c39a)); m.position.copy(origin); m.lookAt(end); scene.add(m);
@@ -654,12 +812,22 @@ function shoot() {
   if (hit) { const d = Math.hypot(hit.x - me.x, hit.z - me.z) || 1; toHost({ k: 'hit', id: hit.id, dmg: 22 + S.arms * 4, kx: (hit.x - me.x) / d, kz: (hit.z - me.z) / d }); hit.hitFlash = 0.2; }
 }
 
+function drink() {
+  if (!started || me.dead || now() < (me.drinkAt || 0)) return;
+  if (me.hp >= 99) return toast('Already healthy');
+  if (S.potions <= 0) return toast('No potions · brew some at the campfire');
+  me.drinkAt = now() + 1; toHost({ k: 'drink' });
+}
+
 // ---------- interaction / gathering ----------
 function nearest() {
   let best = null, bd = 2.8;
   for (const r of resources) { const d = Math.hypot(r.x - me.x, r.z - me.z) - (r.type === 'tree' ? 0.4 : 0.6); if (d < bd) { bd = d; best = { kind: 'res', r }; } }
-  for (const s of stations) { const d = Math.hypot(s.x - me.x, s.z - me.z) - (s.id === 'store' ? 2.2 : 1.4); if (d < bd) { bd = d; best = { kind: 'st', s }; } }
-  if (me.inv.flowers || me.inv.herbs) for (const sp of potSpots) { if (sp.pot.plant) continue; const d = Math.hypot(sp.x - me.x, sp.z - me.z) - 0.6; if (d < bd) { bd = d; best = { kind: 'pot', sp }; } }
+  { const d = Math.hypot(POND.x - me.x, POND.z - me.z) - POND.r; if (me.inv.water < BUCKET && d < Math.min(bd, 1.5)) { bd = Math.max(d, 0.5); best = { kind: 'pond' }; } }
+  for (const s of stations) {
+    if (s.id === 'fire' && !me.inv.meat && me.inv.herbs < 2) continue; // only a station when you have something to cook
+    const d = Math.hypot(s.x - me.x, s.z - me.z) - (s.id === 'store' ? 2.2 : s.id === 'fire' ? 0.8 : 1.4); if (d < bd) { bd = d; best = { kind: 'st', s }; } }
+  for (const sp of potSpots) { if (sp.pot.plant ? wetOf(sp.pot) > 0.6 : !(me.inv.flowers || me.inv.herbs)) continue; const d = Math.hypot(sp.x - me.x, sp.z - me.z) - 0.6; if (d < bd) { bd = d; best = { kind: 'pot', sp }; } }
   return best;
 }
 const needStr = (n) => Object.entries(n).map(([k, v]) => `${v} ${k}`).join(' + ');
@@ -671,13 +839,17 @@ const RECIPES = {
   forge: { need: { scrap: 2, wood: 1 }, title: 'Forge spearheads' },
 };
 // short prompts: '[E] ' marks an action you can take right now
-const ICON = { wood: '🪵', clay: '🟤', berries: '🫐', flowers: '🌼', herbs: '🌿', scrap: '🔩' };
+const ICON = { wood: '🪵', clay: '🟤', berries: '🫐', flowers: '🌼', herbs: '🌿', water: '💧', meat: '🥩', scrap: '🔩' };
 const costStr = (n) => Object.entries(n).map(([k, v]) => `${v}${ICON[k]}`).join(' ');
 function promptText(t) {
   if (!t) return '';
   if (t.kind === 'res') { const r = t.r, def = RES_DEF[r.type]; if (now() < r.readyAt) return ''; return `[E] ${def.verb}`; }
+  if (t.kind === 'pond') return '[E] Fill bucket';
+  if (t.kind === 'pot' && t.sp.pot.plant) return me.inv.water ? `[E] Water the ${t.sp.pot.plant.kind}` : 'Thirsty · bring 💧 from the pond';
   if (t.kind === 'pot') return `[E] Plant ${me.inv.flowers ? '🌼' : '🌿'} in ${t.sp.pot.by}'s ${t.sp.pot.shape || 'pot'}`;
   const s = t.s;
+  if (s.id === 'fire') return '[E] Cook';
+  if (s.id === 'sign') return '[E] Name this place';
   if (s.id === 'store') return me.inv.berries ? '[E] Store berries' : 'Storehouse · bring 🫐';
   if (s.id === 'carve') return me.inv.wood >= 2 ? '[E] Carve' : 'Carving · bring 🪵';
   if (s.id === 'build') { const n = expandNeed(S.level); return `${me.inv.wood || me.inv.scrap ? '[E] ' : ''}Grow the walls · ${S.exWood}/${n.wood}🪵 ${S.exScrap}/${n.scrap}🔩`; }
@@ -687,6 +859,13 @@ function promptText(t) {
 function interact() {
   if (!started || me.dead) return;
   const t = nearest(); if (!t) return;
+  if (t.kind === 'pond') { me.inv.water = BUCKET; toast('💧 Bucket filled'); sfx('water'); return; }
+  if (t.kind === 'pot' && t.sp.pot.plant) {
+    if (!me.inv.water) return toast('Fetch water from the pond');
+    me.inv.water--; (S.wet ||= {})[t.sp.pot.id] = 1; toHost({ k: 'water', id: t.sp.pot.id }); sfx('water');
+    for (let i = 0; i < 14; i++) spawnChip(new V3(t.sp.x + (Math.random() - 0.5) * 0.5, 1.2, t.sp.z + (Math.random() - 0.5) * 0.5), dropMat);
+    return;
+  }
   if (t.kind === 'pot') {
     const kind = me.inv.flowers ? 'flowers' : 'herbs'; me.inv[kind]--;
     toHost({ k: 'plant', id: t.sp.pot.id, kind, color: Math.floor(Math.random() * 5) }); sfx('craft'); return;
@@ -709,6 +888,8 @@ function interact() {
     if (!wood && !scrap) return toast('Bring wood or scrap');
     me.inv.wood -= wood; me.inv.scrap -= scrap; toHost({ k: 'build', wood, scrap }); sfx('store'); return;
   }
+  if (s.id === 'fire') return cookMenu(s);
+  if (s.id === 'sign') return openChat('name');
   if (s.id === 'carve') return carveMenu(s);
   if (s.id === 'pottery') return hasNeed(RECIPES.pottery.need) ? startPottery(s) : toast('Need 3 clay (by the pond)');
   const rc = RECIPES[s.id]; if (!hasNeed(rc.need)) return toast(`Need ${needStr(rc.need)}`);
@@ -721,12 +902,13 @@ function fpPose(s, lookY, dist, camY) {
   const d = Math.hypot(s.x, s.z) || 1; const dx = -s.x / d, dz = -s.z / d;
   return { pos: new V3(s.x + dx * dist, camY, s.z + dz * dist), look: new V3(s.x, lookY, s.z), sit: [s.x + dx * (dist + 0.3), s.z + dz * (dist + 0.3)] };
 }
-function openPanel(title, hint, { canvas: showCanvas = false } = {}) {
-  $('mini').style.display = 'block'; $('miniTitle').textContent = title; $('miniHint').textContent = hint;
-  $('miniInfo').textContent = ''; $('miniBtns').innerHTML = ''; $('miniCanvas').style.display = showCanvas ? 'block' : 'none';
+function openPanel(title, hint, { canvas: showCanvas = false, done = false, turn = false, touchHint = '' } = {}) {
+  $('mini').style.display = 'block'; $('miniTitle').textContent = title; $('miniHint').textContent = touch ? touchHint : hint;
+  $('actDone').style.display = done ? '' : 'none'; for (const id of ['actL', 'actR', 'actH']) $(id).style.display = turn ? '' : 'none';
+  setHTML('miniInfo', ''); $('miniBtns').innerHTML = ''; $('miniCanvas').style.display = showCanvas ? 'block' : 'none';
 }
 function beginBusy(g) {
-  document.exitPointerLock?.(); $('controls').style.display = 'none';
+  document.exitPointerLock?.(); $('controls').style.display = 'none'; keys.clear(); resetTouch();
   me.busy = g; g.t = 0;
   if (g.pose) { me.x = g.pose.sit[0]; me.z = g.pose.sit[1]; me.r = Math.atan2(g.s.x - me.x, g.s.z - me.z); }
 }
@@ -734,7 +916,7 @@ function endBusy(ok) {
   const g = me.busy; if (!g) return;
   if (ok && g.finish) g.finish();
   g.cleanup?.(); me.busy = null; $('mini').style.display = 'none';
-  me.yaw = me.r + Math.PI; // keep looking the same way when you stand up
+  me.yaw = me.r; // keep looking the same way when you stand up
 }
 const finishKey = (e, g) => (e.code === 'Enter' || e.code === 'KeyE' || e.code === 'KeyF') && !e.repeat && g.t > 0.4;
 
@@ -762,7 +944,7 @@ function startPottery(s) {
   const g = { type: 'pottery', s, prof, target, down: false, pose: fpPose(s, 1.15, 1.65, 1.7) };
   ghost.rotation.y = Math.atan2(g.pose.pos.x - s.x, g.pose.pos.z - s.z);
   const score = () => clamp(1 - prof.reduce((a, r, i) => a + Math.abs(r - target[i]), 0) / POT_N / 0.09, 0, 1);
-  openPanel(`Pottery · ${shape}`, 'Hold click and trace the dotted line · E done · Esc leave');
+  openPanel(`Pottery · ${shape}`, 'Hold click and trace the dotted line · E done · Esc leave', { done: true, touchHint: 'Drag along the dotted line' });
   g.down = (e) => { if (e.button === 0) g.held = true; };
   g.up = () => { g.held = false; };
   g.key = (e) => { if (finishKey(e, g)) endBusy(true); };
@@ -781,7 +963,7 @@ function startPottery(s) {
         if (changed) { clay.geometry.dispose(); clay.geometry = potGeo(prof); }
       }
     }
-    $('miniInfo').innerHTML = `<b>${Math.round(score() * 100)}%</b>`;
+    setHTML('miniInfo', `<b>${Math.round(score() * 100)}%</b>`);
   };
   g.finish = () => {
     const q = score(); pay(RECIPES.pottery.need);
@@ -805,8 +987,9 @@ function carveMenu(s) {
 }
 const chips = [];
 const chipGeo = new THREE.BoxGeometry(0.025, 0.012, 0.035), chipMat = mat(0xe3c18b);
-function spawnChip(p) {
-  const m = new THREE.Mesh(chipGeo, chipMat); m.position.copy(p);
+const dropMat = mat(0x6fc3ff);
+function spawnChip(p, material = chipMat) {
+  const m = new THREE.Mesh(chipGeo, material); if (material === dropMat) m.scale.setScalar(2); m.position.copy(p);
   m.userData = { v: new V3((Math.random() - 0.5) * 1.6, 0.8 + Math.random() * 1.2, (Math.random() - 0.5) * 1.6), life: 0.9 };
   scene.add(m); chips.push(m);
 }
@@ -836,7 +1019,7 @@ function startCarve(kind, s) {
     let kept = 0, removedNon = 0; for (let i = 0; i < n; i++) { if (tgt[i] && alive[i]) kept++; if (!tgt[i] && !alive[i]) removedNon++; }
     const a = kept / tTotal, b = removedNon / (n - tTotal); return { a, b, q: a * a * b };
   };
-  openPanel(`${def.icon} ${def.label}`, 'Hold click to cut · A/D turn · H guide · E done · Esc leave');
+  openPanel(`${def.icon} ${def.label}`, 'Hold click to cut · A/D turn · H guide · E done · Esc leave', { done: true, turn: true, touchHint: 'Drag to cut' });
   g.down = (e) => { if (e.button === 0) g.held = true; if (e.button === 2) g.turning = e.clientX; };
   g.up = (e) => { if (e.button === 0) g.held = false; if (e.button === 2) g.turning = null; };
   g.move = (e) => { if (g.turning != null) { holder.rotation.y += (e.clientX - g.turning) * 0.01; g.turning = e.clientX; } };
@@ -852,7 +1035,7 @@ function startCarve(kind, s) {
         if (tgt[hit.instanceId]) toast('Oops!');
       }
     }
-    $('miniInfo').innerHTML = `<b>${Math.round(sc.q * 100)}%</b>`;
+    setHTML('miniInfo', `<b>${Math.round(sc.q * 100)}%</b>`);
   };
   g.finish = () => {
     pay(def.cost); const { q } = score();
@@ -863,12 +1046,74 @@ function startCarve(kind, s) {
   beginBusy(g);
 }
 
+// --- cooking over the campfire: act when it turns golden ---
+const DISHES = {
+  meat: { icon: '🍖', label: 'Roast venison', cost: { meat: 1 }, steps: ['Flip it when golden', 'Take it off when golden'], speed: 0.24, cols: [0xd9606a, 0xd9942e, 0x21140e] },
+  potion: { icon: '🧪', label: 'Healing potion', cost: { herbs: 2 }, steps: ['Stir when it glows', 'Stir again', 'Bottle it'], speed: 0.34, cols: [0x4d6b4a, 0x7dff9a, 0x2a2f1c] },
+};
+function firePose() {
+  const d = Math.hypot(me.x, me.z) || 1, dx = d > 0.1 ? me.x / d : 0, dz = d > 0.1 ? me.z / d : 1;
+  return { pos: new V3(dx * 2.3, 2.15, dz * 2.3), look: new V3(0, 1.3, 0), sit: [dx * 2.6, dz * 2.6] };
+}
+function cookMenu(s) {
+  openPanel('What will you cook?', 'Esc leave');
+  const entries = Object.entries(DISHES), g = { type: 'menu', s, pose: firePose() };
+  const pick = (k) => { if (!hasNeed(DISHES[k].cost)) return toast(`Need ${needStr(DISHES[k].cost)}`); me.busy = null; startCook(k, s); };
+  $('miniBtns').innerHTML = entries.map(([k, c], i) => `<button data-k="${k}">${i + 1} &nbsp;${c.icon} ${c.label} &nbsp;<small>${costStr(c.cost)}</small></button>`).join('');
+  $('miniBtns').querySelectorAll('button').forEach((b) => (b.onclick = () => pick(b.dataset.k)));
+  g.key = (e) => { const i = parseInt(e.key, 10) - 1; if (entries[i]) pick(entries[i][0]); };
+  beginBusy(g);
+}
+function startCook(kind, s) {
+  const def = DISHES[kind], pose = firePose(), rig = new THREE.Group(); rig.rotation.y = Math.atan2(pose.pos.x, pose.pos.z); rig.position.y = 1.45; scene.add(rig);
+  const wood = mat(0x5a3d22), food = new THREE.Group(); rig.add(food);
+  for (const x of [-0.85, 0.85]) { const st = box(0.07, 1.5, 0.07, wood); st.position.set(x, -0.7, 0); rig.add(st); }
+  rig.add(box(1.8, 0.05, 0.05, wood));
+  const faces = [0, 1].map(() => new THREE.MeshStandardMaterial({ color: def.cols[0], roughness: 0.5 }));
+  if (kind === 'meat') {
+    for (const i of [0, 1]) { const h = new THREE.Mesh(new THREE.SphereGeometry(0.3, 20, 12, 0, Math.PI), faces[i]); h.scale.set(1.35, 0.85, 0.85); if (i) h.rotation.y = Math.PI; food.add(h); const k = new THREE.Mesh(new THREE.SphereGeometry(0.2, 16, 10, 0, Math.PI), faces[i]); k.scale.x = 1.5; if (i) k.rotation.y = Math.PI; k.position.x = 0.36; food.add(k); }
+    const bone = mat(0xf0e6d2); const shaft = box(0.4, 0.09, 0.09, bone); shaft.position.x = 0.75; food.add(shaft);
+    for (const y of [-0.06, 0.06]) { const b = new THREE.Mesh(new THREE.SphereGeometry(0.085, 10, 8), bone); b.position.set(0.95, y, 0); food.add(b); }
+    for (const z of [-1, 1]) for (let i = 0; i < 3; i++) { const m = box(0.03, 0.26, 0.02, mat(0x4a2614)); m.position.set(-0.2 + i * 0.17, 0, z * (0.245 + (i === 1 ? 0.01 : 0))); m.rotation.z = 0.35; food.add(m); }
+  } else {
+    food.add(new THREE.Mesh(new THREE.SphereGeometry(0.42, 20, 12, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), mat(0x33343a, { side: THREE.DoubleSide, flatShading: false })));
+    const brew = new THREE.Mesh(new THREE.CircleGeometry(0.4, 24), faces[0]); brew.rotation.x = -Math.PI / 2; brew.position.y = -0.03; food.add(brew);
+    const spoon = box(0.05, 0.6, 0.05, wood); spoon.position.set(0.18, 0.2, 0); spoon.rotation.z = -0.35; food.add(spoon);
+  }
+  const GOLD = 0.7, cA = new THREE.Color(), cB = new THREE.Color();
+  const tint = (d) => (d < GOLD ? cA.setHex(def.cols[0]).lerp(cB.setHex(def.cols[1]), (d / GOLD) ** 2) : cA.setHex(def.cols[1]).lerp(cB.setHex(def.cols[2]), clamp((d - GOLD - 0.08) / 0.3, 0, 1)));
+  const g = { type: 'cook', s, pose, step: 0, heat: 0, scores: [], turn: 0, spin: 0 };
+  openPanel(`${def.icon} ${def.label}`, 'Space or click at the golden moment · Esc leave', { touchHint: 'Tap at the golden moment' });
+  const act = () => {
+    if (g.step >= def.steps.length || g.t < 0.4 || g.heat < 0.12) return;
+    g.scores.push(clamp(1.1 - Math.abs(g.heat - GOLD) / 0.28, 0, 1)); g.step++; g.heat = 0; g.turn += Math.PI; sfx('sizzle');
+    for (let i = 0; i < 6; i++) spawnChip(new V3((Math.random() - 0.5) * 0.4, 1.6, (Math.random() - 0.5) * 0.4));
+    if (g.step >= def.steps.length) setTimeout(() => me.busy === g && endBusy(true), 500);
+  };
+  g.key = (e) => { if (!e.repeat && (e.code === 'Space' || e.code === 'KeyE' || e.code === 'Enter')) { e.preventDefault(); act(); } };
+  g.down = (e) => { if (e.button === 0) act(); };
+  g.tick = (dt) => {
+    g.spin = lerp(g.spin, g.turn, 1 - Math.pow(0.001, dt)); food.rotation.y = g.spin;
+    if (g.step >= def.steps.length) return;
+    g.heat += dt * def.speed * (1 + g.step * 0.2); if (g.heat > 1.1) return act(); // burnt: it moves on without you
+    const m = kind === 'meat' ? faces[g.step % 2] : faces[0]; m.color.copy(tint(g.heat));
+    m.emissive.copy(m.color); m.emissiveIntensity = clamp(1 - Math.abs(g.heat - GOLD) / 0.12, 0, 1) * 0.6;
+    setHTML('miniInfo', `${def.steps[g.step]}<div class="heat"><i style="left:${Math.min(98, g.heat * 90)}%"></i></div>`);
+  };
+  g.finish = () => {
+    const q = g.scores.reduce((a, b) => a + b, 0) / def.steps.length; pay(def.cost);
+    if (q < 0.15) toast('Burnt…'); else { toHost({ k: 'cook', kind, q }); sfx('craft'); }
+  };
+  g.cleanup = () => scene.remove(rig);
+  beginBusy(g);
+}
+
 // --- hammer timing (tables, forge) ---
 const mc = $('miniCanvas'), mx = mc.getContext('2d');
 function startHammer(s, rc) {
   const forge = s.id === 'forge';
   const g = { type: 'hammer', s, rc, strikes: [], total: forge ? 4 : 5, speed: forge ? 3.6 : 2.4, phase: Math.random() * 6, flash: 0, pose: fpPose(s, 1.0, 1.6, 1.65) };
-  openPanel(rc.title, 'Space or click when the marker is centered', { canvas: true });
+  openPanel(rc.title, 'Space or click when the marker is centered', { canvas: true, touchHint: 'Tap when the marker is centered' });
   const strike = () => {
     if (g.strikes.length >= g.total) return;
     const p = (Math.sin(g.phase) + 1) / 2; g.strikes.push(clamp(1 - Math.abs(p - 0.5) * 2.4, 0, 1)); g.flash = 0.2; g.speed *= 1.08; sfx('hammer');
@@ -909,13 +1154,20 @@ function showBubble(mesh, text) {
   mesh.add(s); mesh.userData.bubble = s;
   setTimeout(() => { if (mesh.userData.bubble === s) { mesh.remove(s); mesh.userData.bubble = null; } }, 6000);
 }
-function openChat() { const c = $('chat'); c.style.display = 'block'; c.focus(); keys.clear(); }
-function closeChat() { const c = $('chat'); c.value = ''; c.blur(); c.style.display = 'none'; }
+let chatMode = 'chat';
+function openChat(mode = 'chat') {
+  const c = $('chat'); chatMode = mode; c.value = mode === 'name' ? S.name : ''; c.maxLength = mode === 'name' ? 22 : 80;
+  c.placeholder = mode === 'name' ? 'Name your settlement' : 'Say something…';
+  document.exitPointerLock?.(); c.style.display = 'block'; c.focus(); keys.clear(); resetTouch();
+}
+function closeChat() { const c = $('chat'); c.style.display = 'none'; c.value = ''; c.blur(); }
+$('chat').addEventListener('blur', () => { $('chat').style.display = 'none'; });
 $('chat').addEventListener('keydown', (e) => {
   e.stopPropagation();
-  if (e.code === 'Escape') return closeChat();
-  if (e.code !== 'Enter') return;
-  const t = $('chat').value.trim().slice(0, 80); closeChat(); if (!t) return;
+  if (e.key === 'Escape') return closeChat();
+  if (e.key !== 'Enter') return; // phone keyboards only report e.key
+  const t = $('chat').value.trim().slice(0, $('chat').maxLength), mode = chatMode; closeChat(); if (!t) return;
+  if (mode === 'name') return toHost({ k: 'name', name: t });
   showBubble(me.mesh, t); pushFeed(`💬 ${me.name}: ${t}`); sendChat?.(t);
 });
 const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -927,19 +1179,19 @@ let toastMsg = '', toastT = -9;
 function toast(m) { toastMsg = m; toastT = now(); }
 function hpRegen() {
   if (now() - me.lastHurt < 4) return 0;
-  let r = (0.5 + S.morale * 0.06) * (1 + 0.15 * Math.min(S.herbs || 0, 10)); if (S.food <= 0) r *= 0.3; if (Math.hypot(me.x, me.z) < wallR(S)) r *= 2; if (me.sit && Math.hypot(me.x, me.z) < 5) r *= 1.5; return r;
+  let r = (0.5 + moraleNow() * 0.06) * (1 + 0.15 * Math.min(blooming('herbs'), 10)); if (S.food <= 0) r *= 0.3; if (Math.hypot(me.x, me.z) < wallR(S)) r *= 2; if (me.sit && Math.hypot(me.x, me.z) < 5) r *= 1.5; return r;
 }
 const setHTML = (id, h) => { const el = $(id); if (el._h !== h) { el._h = h; el.innerHTML = h; } };
 function hud() {
   const night = isNight(S.time); const n = expandNeed(S.level);
   const grow = ((S.exWood + S.exScrap) / (n.wood + n.scrap)) * 100;
   setHTML('top', `<span class="chip">${night ? '🌙' : '☀️'} Day ${S.day}</span>
-    <span class="chip">🍖 ${Math.round(S.food)}</span><span class="chip">😊 ${Math.round(S.morale)}</span><span class="chip">🏹 ${S.arrows}</span>
+    <span class="chip">🍖 ${Math.round(S.food)}</span><span class="chip">😊 ${Math.round(moraleNow())}</span><span class="chip">🏹 ${S.arrows}</span>${S.potions ? `<span class="chip">🧪 ${S.potions}</span>` : ''}
     <span class="chip">🏘️ ${S.level} <span class="mini-bar"><i style="width:${grow}%"></i></span></span>`);
   const list = [[selfId, me.name, me.color, me.busy], ...[...peers].filter(([, p]) => p.mesh).map(([id, p]) => [id, p.name, p.color, p.busy])];
-  setHTML('players', list.length > 1 ? list.map(([id, nm, c, b]) => `${b ? '🔨 ' : ''}${esc(nm)}${id === hostId ? ' 👑' : ''} <span style="color:${c}">●</span>`).join('<br>') : '<span style="opacity:.6">alone — 🔗 invite friends</span>');
+  setHTML('players', list.length > 1 ? list.map(([id, nm, c, b]) => `${b ? '🔨 ' : ''}${esc(nm)}${id === hostId ? ' 👑' : ''} <span style="color:${esc(c)}">●</span>`).join('<br>') : '<span style="opacity:.6">alone — 🔗 invite friends</span>');
   $('hp').firstChild.style.width = me.hp + '%';
-  setHTML('slots', Object.entries(ICON).map(([k, ic]) => `<div class="slot${me.inv[k] ? '' : ' empty'}">${ic}<b>${me.inv[k]}</b></div>`).join(''));
+  setHTML('slots', Object.entries(ICON).filter(([k]) => me.inv[k]).map(([k, ic]) => `<div class="slot">${ic}<b>${me.inv[k]}</b></div>`).join(''));
   const outside = Math.hypot(me.x, me.z) > wallR(S);
   $('vignette').style.opacity = outside ? (night ? 0.9 : 0.45) : 0;
   $('home').style.display = outside && !me.busy ? 'block' : 'none';
@@ -948,9 +1200,10 @@ function hud() {
   setHTML('toast', toastMsg); $('toast').style.opacity = now() - toastT < 1.6 ? 1 : 0;
   const pt = me.busy || me.dead ? '' : promptText(nearest());
   $('prompt').style.display = pt ? 'block' : 'none';
-  setHTML('prompt', pt.startsWith('[E] ') ? `<kbd>E</kbd>${esc(pt.slice(4))}` : esc(pt));
+  setHTML('prompt', pt.startsWith('[E] ') ? `<kbd>${touch ? '✋' : 'E'}</kbd>${esc(pt.slice(4))}` : esc(pt));
   $('cross').style.display = me.busy ? 'none' : 'block';
   $('hotbar').style.display = me.busy ? 'none' : 'flex';
+  document.body.classList.toggle('busy', !!me.busy); $('bUse').classList.toggle('on', pt.startsWith('[E] ')); $('bPot').style.display = S.potions ? '' : 'none';
 }
 
 // ---------- main loop ----------
@@ -981,9 +1234,10 @@ function frame(tNow) {
       if (keys.has('KeyW') || keys.has('ArrowUp')) f += 1; if (keys.has('KeyS') || keys.has('ArrowDown')) f -= 1;
       if (keys.has('KeyD')) r += 1; if (keys.has('KeyA')) r -= 1;
       if (keys.has('ArrowLeft')) me.yaw += dt * 2.2; if (keys.has('ArrowRight')) me.yaw -= dt * 2.2;
+      const stick = Math.hypot(joy.x, joy.y); if (stick > 0.15) { f = -joy.y; r = joy.x; }
       const l = Math.hypot(f, r); const moving = l > 0;
       if (moving) me.sit = false;
-      if (moving) { const sp = (keys.has('ShiftLeft') ? 8.5 : 5.5) * dt / l; me.x += (fx * f - fz * r) * sp; me.z += (fz * f + fx * r) * sp; }
+      if (moving) { const sp = (keys.has('ShiftLeft') || stick > 0.92 ? 8.5 : 5.5 * (stick > 0.15 ? Math.max(0.4, stick) : 1)) * dt / l; me.x += (fx * f - fz * r) * sp; me.z += (fz * f + fx * r) * sp; }
       me.x = clamp(me.x, -110, 110); me.z = clamp(me.z, -110, 110);
       for (const res of resources) if (res.type === 'tree') { const dx = me.x - res.x, dz = me.z - res.z, d = Math.hypot(dx, dz); if (d < 0.8) { me.x = res.x + dx / d * 0.8; me.z = res.z + dz / d * 0.8; } }
       me.r = me.yaw;
@@ -1034,6 +1288,15 @@ function frame(tNow) {
     z.hitFlash = Math.max(0, (z.hitFlash || 0) - dt);
     m.userData.body.material.emissive.setHex(z.hitFlash > 0 ? 0x993333 : 0x000000);
   }
+  for (const d of deer.values()) {
+    const ox = d.mesh.position.x, oz = d.mesh.position.z;
+    if (!amHost()) { d.x = lerp(d.x, d.tx, 1 - Math.pow(0.001, dt)); d.z = lerp(d.z, d.tz, 1 - Math.pow(0.001, dt)); }
+    const u = d.mesh.userData, dx = d.x - ox, dz = d.z - oz; u.v = lerp(u.v || 0, Math.min(Math.hypot(dx, dz) / Math.max(dt, 0.004), 9), Math.min(1, dt * 8));
+    if (Math.hypot(dx, dz) > 0.002) d.mesh.rotation.y = Math.atan2(dx, dz);
+    u.walk += u.v * dt * 2.2; const sw = u.v > 0.3 ? Math.sin(u.walk) * 0.6 : 0; u.legs.forEach((l, i) => (l.rotation.x = i < 2 ? sw : -sw));
+    d.mesh.position.set(d.x, u.v > 4 ? Math.abs(Math.sin(u.walk)) * 0.25 : 0, d.z);
+    d.hitFlash = Math.max(0, (d.hitFlash || 0) - dt); u.body.material.emissive.setHex(d.hitFlash > 0 ? 0x993333 : 0);
+  }
   tickParticles(dt, tNow / 1000, isNight(S.time));
   // zombie groans nearby
   if (started && Math.random() < dt * 0.5) { let nd = 99; for (const z of zombies.values()) nd = Math.min(nd, Math.hypot(z.x - me.x, z.z - me.z)); if (nd < 18) sfx('groan', 1 - nd / 18); }
@@ -1046,7 +1309,13 @@ function frame(tNow) {
   for (let i = flying.length - 1; i >= 0; i--) { const a = flying[i]; a.t += dt; a.m.position.lerpVectors(a.from, a.to, Math.min(1, a.t / a.dur)); if (a.t > a.dur + 0.5) { scene.remove(a.m); flying.splice(i, 1); } }
   rebuildDeco(S);
   tickHover(dt);
-  for (const g of growing) g.scale.setScalar(Math.min(1, 0.15 + (now() - g.userData.t0) / 15));
+  for (const g of growing) {
+    const u = g.userData, dry = wetOf(u.pot) <= 0, size = u.t0 ? clamp(0.15 + (now() - u.t0) / 15, 0.15, 1) : 1;
+    u.droop = lerp(u.droop ?? (dry ? 1 : 0), dry ? 1 : 0, Math.min(1, dt * 2)); // sag when thirsty, perk up when watered
+    g.scale.set(size, size * (1 - 0.5 * u.droop), size); g.rotation.z = 0.45 * u.droop;
+    if (u.dry !== dry) { u.dry = dry; g.traverse((o) => { if (!o.isMesh) return; o.userData.c ??= o.material.color.getHex(); o.material.color.setHex(dry ? 0x7d6a45 : o.userData.c); }); }
+  }
+  updateSign(campName(), wallR(S));
   if (started) hud();
   renderer.render(scene, camera);
 }
@@ -1065,11 +1334,11 @@ $('join').onclick = () => {
   me.mesh = makeChar(me.color);
   document.activeElement?.blur();
   $('overlay').classList.add('hidden'); $('invite').style.display = 'block'; $('invite').style.top = '44px';
-  joinedAt = Date.now();
+  roomLabel = roomName; joinedAt = Date.now(); try { ac(); } catch {}
   startNet(roomName);
-  started = true;
+  started = true; document.body.classList.add('playing');
   $('controls').style.display = 'block'; setTimeout(() => { if (!keys.has('Tab')) $('controls').style.display = 'none'; }, 9000);
   
-  window.__embers = { me, state: () => S, hostAct, interact, attack, nearest, zombies: () => zombies, stations, crafts: () => crafts, endBusy, camera, V3 };
+  window.__embers = { me, state: () => S, hostAct, interact, attack, nearest, zombies: () => zombies, stations, crafts: () => crafts, endBusy, camera, V3, deer: () => deer, amHost, blooming, moraleNow, joy };
 };
-$('invite').onclick = () => { navigator.clipboard?.writeText(location.href); $('invite').textContent = '✅ Link copied'; setTimeout(() => ($('invite').textContent = '🔗 Invite'), 2000); };
+$('invite').onclick = () => { if (touch && navigator.share) { navigator.share({ title: 'Embers', url: location.href }).catch(() => {}); return; } navigator.clipboard?.writeText(location.href); $('invite').textContent = '✅ Link copied'; setTimeout(() => ($('invite').textContent = '🔗 Invite'), 2000); };

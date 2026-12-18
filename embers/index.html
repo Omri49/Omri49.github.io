@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Embers — after the world burned</title>
 <style>
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #111; font-family: system-ui, sans-serif; color: #eee; user-select: none; }
-  canvas#game { display: block; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #111; font-family: system-ui, sans-serif; color: #eee; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; overscroll-behavior: none; }
+  canvas#game { display: block; touch-action: none; }
   .hud { position: absolute; pointer-events: none; text-shadow: 0 1px 3px rgba(0,0,0,.9); }
 
   /* top-left: one compact row of settlement chips */
@@ -53,17 +53,58 @@
   #miniTitle { font-weight: 700; color: #ffd27a; font-size: 15px; }
   #miniInfo { font-size: 13px; margin: 2px 0; }
   #miniHint { font-size: 12px; color: #bbb; }
-  #miniCanvas { display: none; margin: 4px auto; }
+  #miniCanvas { display: none; margin: 4px auto; max-width: 100%; touch-action: none; cursor: pointer; }
+  .heat { position: relative; width: 220px; height: 10px; margin: 6px auto 4px; border-radius: 5px; background: linear-gradient(90deg, #7a4a4a 0 45%, #c98a2e 55%, #ffd36a 60% 66%, #c98a2e 71%, #2a1a12 85%); }
+  .heat i { position: absolute; top: -3px; width: 4px; height: 16px; border-radius: 2px; background: #fff; }
+  #miniActs { display: none; gap: 6px; justify-content: center; margin-top: 6px; }
+  #miniActs button { min-width: 46px; height: 44px; padding: 0 14px; border: 0; border-radius: 22px; background: #3a3440; color: #eee; font-size: 15px; white-space: nowrap; touch-action: none; }
+  #miniActs #actDone { background: #c9673a; }
+
+  /* phone controls */
+  #pad, .t-only { display: none; }
+  body.touch .k-only { display: none; }
+  body.touch .t-only { display: block; }
+  body.touch.playing:not(.busy) #pad { display: block; }
+  body.touch #miniActs { display: flex; }
+  #stick { position: absolute; left: 22px; bottom: 96px; width: 110px; height: 110px; border-radius: 50%; background: rgba(10,10,14,.35); border: 2px solid rgba(255,255,255,.25); opacity: .6; pointer-events: none; }
+  #nub { position: absolute; left: 31px; top: 31px; width: 44px; height: 44px; border-radius: 50%; background: rgba(255,255,255,.55); }
+  #pad button { position: absolute; border: 0; border-radius: 50%; background: rgba(10,10,14,.55); color: #fff; width: 54px; height: 54px; font-size: 22px; touch-action: none; padding: 0; }
+  #pad button:active, #pad #bUse.on { background: #c9673a; }
+  #pad #bUse { right: 18px; bottom: 96px; width: 72px; height: 72px; font-size: 30px; }
+  #pad #bHit { right: 100px; bottom: 100px; }
+  #pad #bBow { right: 84px; bottom: 166px; }
+  #pad #bPot { right: 18px; bottom: 180px; }
+  #pad button.small { width: 44px; height: 44px; font-size: 18px; right: 12px; }
+  #pad #bChat { top: 96px; } #pad #bSit { top: 146px; } #pad #bMute { top: 196px; }
+  body.touch #top { flex-wrap: wrap; max-width: calc(100% - 20px); font-size: 12px; }
+  body.touch .chip { padding: 3px 8px; }
+  body.touch #players { top: 40px; right: 66px; font-size: 12px; line-height: 1.35; }
+  body.touch #invite { top: 68px !important; padding: 8px 12px; }
+  body.touch #feed { top: 112px; bottom: auto; width: 62%; font-size: 12px; }
+  body.touch #home { top: 72px; }
+  body.touch #slots { gap: 4px; }
+  body.touch .slot { width: 38px; height: 40px; font-size: 16px; }
+  body.touch #hp { width: 180px; }
+  body.touch #mini { width: max-content; max-width: calc(100% - 20px); }
+  body.touch #miniBtns button { padding: 12px; }
+  body.touch #chat { top: 30%; bottom: auto; width: calc(100% - 40px); max-width: 420px; font-size: 16px; }
+  body.touch #controls { width: max-content; max-width: calc(100% - 32px); }
+  @media (max-height: 480px) {
+    body.touch #stick, #pad #bUse { bottom: 28px; } #pad #bHit { bottom: 32px; } #pad #bBow { bottom: 98px; } #pad #bPot { bottom: 112px; }
+    #pad #bChat { top: 48px; } #pad #bSit { top: 48px; right: 62px; } #pad #bMute { top: 48px; right: 112px; }
+    body.touch #invite { top: 40px !important; } body.touch #feed { top: 80px; width: 40%; } body.touch #home { top: 12px; }
+    body.touch #players { top: 8px; right: 14px; max-height: 34px; overflow: hidden; }
+  }
   #miniBtns button { display: block; width: 100%; margin: 4px 0; padding: 7px 12px; background: #3a3440; color: #eee; border: 0; border-radius: 6px; cursor: pointer; font-size: 14px; text-align: left; }
   #miniBtns button:hover { background: #c9673a; }
 
   #overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.55); }
   #overlay.hidden { display: none; }
-  .card { background: #1d1c22; border: 1px solid #3a3940; border-radius: 12px; padding: 24px 28px; width: 400px; }
+  .card { background: #1d1c22; border: 1px solid #3a3940; border-radius: 12px; padding: 24px 28px; width: 400px; max-width: calc(100% - 24px); }
   .card h1 { margin: 0 0 4px; font-size: 26px; color: #ffb25a; }
   .card p { margin: 6px 0 14px; color: #bbb; font-size: 14px; line-height: 1.45; }
   .card label { display: block; font-size: 12px; color: #aaa; margin-top: 10px; }
-  .card input { width: 100%; padding: 8px; margin-top: 4px; background: #111; color: #eee; border: 1px solid #444; border-radius: 6px; font-size: 15px; }
+  .card input { width: 100%; padding: 8px; margin-top: 4px; background: #111; color: #eee; border: 1px solid #444; border-radius: 6px; font-size: 16px; }
   .card button { margin-top: 16px; width: 100%; padding: 10px; font-size: 16px; background: #c9673a; border: 0; border-radius: 6px; color: white; cursor: pointer; }
 </style>
 <script type="importmap">
@@ -89,15 +130,24 @@
 <div id="home" class="hud"><span id="homeArrow">⬆</span> 🏠 <span id="homeDist"></span></div>
 <div id="dead" class="hud">You were overrun…</div>
 <div id="controls" class="hud">
-  <kbd>W A S D</kbd> walk · <kbd>Shift</kbd> run<br>
-  <b>Drag mouse</b> or <kbd>← →</kbd> look around<br>
-  <b>Click</b> spear · <b>Right click</b> shoot arrow<br>
-  <kbd>E</kbd> gather / use a station · <kbd>Esc</kbd> stand up<br>
-  <kbd>Enter</kbd> chat · <kbd>C</kbd> sit by the fire · <kbd>M</kbd> mute<br>
+  <div class="k-only">
+  <kbd>W A S D</kbd> walk · <kbd>Shift</kbd> run · <b>drag</b> to look<br>
+  <b>Click</b> spear · <b>Right click</b> arrow · <kbd>Q</kbd> drink potion<br>
+  <kbd>E</kbd> gather / use · <kbd>Esc</kbd> stand up<br>
+  <kbd>Enter</kbd> chat · <kbd>C</kbd> sit · <kbd>M</kbd> mute<br>
   <b>Hover</b> anything in camp to see who made it<br>
-  <small>Hold <kbd>Tab</kbd> to see this again</small>
+  <small>Hold <kbd>Tab</kbd> to see this again</small></div>
+  <div class="t-only">
+  <b>Left thumb</b> walk (push far to run)<br>
+  <b>Right thumb</b> look around<br>
+  ✋ gather / use · 🗡️ spear · 🏹 arrow<br>
+  <b>Tap</b> anything in camp to see who made it</div>
 </div>
-<div id="mini"><div id="miniTitle"></div><div id="miniInfo"></div><div id="miniBtns"></div><canvas id="miniCanvas" width="420" height="200"></canvas><div id="miniHint"></div></div>
+<div id="mini"><div id="miniTitle"></div><div id="miniInfo"></div><div id="miniBtns"></div><canvas id="miniCanvas" width="420" height="200"></canvas><div id="miniHint"></div>
+  <div id="miniActs"><button id="actLeave">✕</button><button id="actL">⟲</button><button id="actR">⟳</button><button id="actH">👁</button><button id="actDone">✓ Done</button></div></div>
+<div id="pad"><div id="stick"><div id="nub"></div></div>
+  <button id="bUse">✋</button><button id="bHit">🗡️</button><button id="bBow">🏹</button><button id="bPot">🧪</button>
+  <button id="bChat" class="small">💬</button><button id="bSit" class="small">🪑</button><button id="bMute" class="small">🔊</button></div>
 <div id="overlay">
   <div class="card">
     <h1>🔥 Embers</h1>
@@ -109,6 +159,6 @@
     <button id="join">Enter the settlement</button>
   </div>
 </div>
-<script type="module" src="game.js"></script>
+<script type="module" src="game.js?v=3"></script>
 </body>
 </html>
