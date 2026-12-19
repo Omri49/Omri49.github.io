@@ -1,6 +1,5 @@
 // Embers — tiny multiplayer settlement survival POC.
-// Networking: peer-to-peer WebRTC via Trystero (public Nostr relays for signaling only),
-// so it runs from any static host such as GitHub Pages. The peer who has been here longest is the
+// Networking: see net.js. Messages go through a small relay server; the peer who has been here longest is the
 // "host": it simulates zombies, day/night and settlement stats. Each player owns their
 // own position/HP/inventory.
 //
@@ -9,7 +8,7 @@
 // The settlement is a safe zone: the dead never get past the walls. The walls only
 // grow when hunters bring back scrap.
 import * as THREE from 'three';
-import { joinRoom, selfId } from 'trystero';
+import { joinRoom, selfId, net } from './net.js?v=10';
 
 const V3 = THREE.Vector3;
 const $ = (id) => document.getElementById(id);
@@ -1096,7 +1095,7 @@ const peers = new Map();       // id -> {name,color,x,z,r,hp,swing,mesh,tx,tz}
 let sendP, sendW, sendAct, sendFeed, sendEv, sendChat;
 const amHost = () => hostId === selfId;
 // the host is whoever has been here longest, so newcomers never reset the settlement
-let joinedAt = 0;
+let joinedAt = 0, clockSkew = 0;
 function electHost() {
   const c = [[joinedAt, selfId], ...[...peers].map(([id, p]) => [p.j ?? Infinity, id])];
   c.sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : 1)); hostId = c[0][1];
@@ -1115,8 +1114,11 @@ function syncMobs(map, list, make) {
   for (const [i, m] of map) if (!seen.has(i)) { scene.remove(m.mesh); map.delete(i); }
 }
 function startNet(roomName) {
-  try { room = joinRoom({ appId: 'embers-settlement-poc-v4' }, roomName); }
-  catch (e) { console.warn('P2P unavailable, playing solo', e); return; }
+  room = joinRoom(roomName, { hello: ({ skew, first, gap }) => {
+    if (first) joinedAt += skew; // everyone counts from the server's clock, so a wrong computer clock can't steal the camp
+    else if (gap > 8000) joinedAt = Date.now() + skew; // away too long: whoever stayed keeps the camp
+    clockSkew = skew; electHost();
+  } });
   let getP, getW, getAct, getFeed, getEv;
   [sendP, getP] = room.makeAction('p');
   [sendW, getW] = room.makeAction('w');
@@ -1139,6 +1141,7 @@ function startNet(roomName) {
     }
     const newJ = p.j !== d.j;
     Object.assign(p, { name: d.n, color: d.c, tx: d.x, tz: d.z, r: d.r, hp: d.hp, swing: d.s ? 0 : p.swing, dead: d.dead, busy: d.b, j: d.j, sit: d.st, pid: d.pid });
+    p.seen = now();
     if (newJ) { const was = amHost(); electHost(); if (was && amHost()) { broadcastWorld(); sendEv({ k: 'allcrafts', crafts }, id); } }
   });
   getW((d, id) => {
@@ -1402,15 +1405,22 @@ function broadcastWorld() {
   sendW({ S, z: pack(zombies), d: pack(deer) });
 }
 let simLast = performance.now(), lastSendP = 0;
-setInterval(() => { // timer, not rAF, so the host keeps simulating in a background tab
-  const t = performance.now(); const dt = Math.min((t - simLast) / 1000, 1); simLast = t;
+let lastP = '', lastPT = 0;
+function netTick() {
+  const t = performance.now(), away = t - simLast > 8000; const dt = Math.min((t - simLast) / 1000, 1); simLast = t;
   if (!started) return;
+  if (away && peers.size) { joinedAt = Date.now() + clockSkew; for (const p of peers.values()) p.seen = now(); electHost(); } // this device slept, so others carried on
+  for (const [id, p] of peers) if (p.mesh && now() - (p.seen ?? now()) > 8) { scene.remove(p.mesh); pushFeed(`👋 ${p.name} left.`); peers.delete(id); electHost(); }
   if (amHost()) { hostSim(dt); if (t - lastBroadcast > 100) { lastBroadcast = t; broadcastWorld(); } }
   if (sendP && t - lastSendP > 100) {
     lastSendP = t;
-    sendP({ n: me.name, c: me.color, x: Math.round(me.x * 100) / 100, z: Math.round(me.z * 100) / 100, r: Math.round(me.r * 100) / 100, hp: Math.round(me.hp), s: me.swing < 0.15, dead: me.dead > 0, b: !!me.busy, j: joinedAt, st: me.sit, pid });
+    const mine = { n: me.name, c: me.color, x: Math.round(me.x * 100) / 100, z: Math.round(me.z * 100) / 100, r: Math.round(me.r * 100) / 100, hp: Math.round(me.hp), s: me.swing < 0.15, dead: me.dead > 0, b: !!me.busy, j: joinedAt, st: me.sit, pid }, same = JSON.stringify(mine);
+    if (same !== lastP || t - lastPT > 1000) { lastP = same; lastPT = t; sendP(mine); } // standing still sends once a second
   }
-}, 50);
+}
+try { // a worker's timer keeps its pace when the tab is in the background, so the host's camp doesn't stall
+  const w = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 50)'], { type: 'text/javascript' }))); w.onmessage = netTick;
+} catch { setInterval(netTick, 50); }
 
 // ---------- input ----------
 const keys = new Set();
@@ -2062,7 +2072,7 @@ function hud() {
     <span class="chip">🍖 ${Math.round(S.food)}</span><span class="chip">😊 ${Math.round(moraleNow())}</span><span class="chip">🏹 ${S.arrows}</span>${S.potions ? `<span class="chip">🧪 ${S.potions}</span>` : ''}
     <span class="chip">🏘️ ${S.level} <span class="mini-bar"><i style="width:${grow}%"></i></span></span>`);
   const list = [[selfId, me.name, me.color, me.busy], ...[...peers].filter(([, p]) => p.mesh).map(([id, p]) => [id, p.name, p.color, p.busy])];
-  setHTML('players', list.length > 1 ? list.map(([id, nm, c, b]) => `${b ? '🔨 ' : ''}${esc(nm)}${id === hostId ? ' 👑' : ''} <span style="color:${esc(c)}">●</span>`).join('<br>') : '<span style="opacity:.6">alone — 🔗 invite friends</span>');
+  setHTML('players', list.length > 1 ? list.map(([id, nm, c, b]) => `${b ? '🔨 ' : ''}${esc(nm)}${id === hostId ? ' 👑' : ''} <span style="color:${esc(c)}">●</span>`).join('<br>') : net.state === 'off' ? '⚠️ reconnecting…' : net.state === 'full' ? '⚠️ this camp is full' : net.state === 'connecting' ? '<span style="opacity:.6">connecting…</span>' : '<span style="opacity:.6">alone — 🔗 invite friends</span>');
   $('hp').firstChild.style.width = me.hp + '%';
   setHTML('slots', Object.entries(ICON).filter(([k]) => me.inv[k]).map(([k, ic]) => `<div class="slot">${ic}<b>${me.inv[k]}</b></div>`).join('') + carriedBy(pid).map((it) => `<div class="slot gear">${CARVE[it.kind].icon}<span class="wear"><i style="width:${Math.round((1 - (logOf(it).w || 0)) * 100)}%"></i></span></div>`).join(''));
   const left = Math.ceil((me.rested || 0) - now());
@@ -2231,6 +2241,10 @@ function showCamps() {
   $('camps').querySelectorAll('button').forEach((b) => (b.onclick = () => { $('room').value = b.dataset.r || newRoom(); showCamps(); }));
 }
 showCamps(); $('room').addEventListener('input', showCamps);
+addEventListener('hashchange', () => { // an invite link opened in a tab that already has the game
+  const r = new URLSearchParams(location.hash.slice(1)).get('room'); if (!r) return;
+  if (!started) { $('room').value = r; showCamps(); } else if (r !== roomLabel) location.reload();
+});
 $('name').value = localStorage.getItem('embers-name') || ['Ash', 'Rook', 'Wren', 'Moss', 'Flint', 'Ember', 'Sage', 'Birch'][Math.floor(Math.random() * 8)];
 $('join').onclick = () => {
   me.name = ($('name').value.trim() || 'Survivor').slice(0, 14); localStorage.setItem('embers-name', me.name);
@@ -2252,6 +2266,6 @@ $('join').onclick = () => {
   started = true; document.body.classList.add('playing');
   $('controls').style.display = 'block'; setTimeout(() => { if (!keys.has('Tab')) $('controls').style.display = 'none'; }, 9000);
   
-  window.__embers = { me, state: () => S, hostAct, interact, attack, nearest, zombies: () => zombies, stations, crafts: () => crafts, endBusy, camera, V3, deer: () => deer, amHost, blooming, moraleNow, joy, theBrute, RUIN, crates, chest, saveCamp, shoot, mouseNDC, pid, carriedBy, mine, onRack, dropped, logOf, story, comfort, rested, placeLamp, canLamp, peers, hurt, CARVE, playNote, floaters, rising, renderer, scene, quality: () => quality, RES_DEF, resources, marker, doneWishes, folk, simFolk, showBubble, cat, sunDisc, moonDisc, hostSim, leftOf };
+  window.__embers = { me, state: () => S, hostAct, interact, attack, nearest, zombies: () => zombies, stations, crafts: () => crafts, endBusy, camera, V3, deer: () => deer, amHost, blooming, moraleNow, joy, theBrute, RUIN, crates, chest, saveCamp, shoot, mouseNDC, pid, carriedBy, mine, onRack, dropped, logOf, story, comfort, rested, placeLamp, canLamp, peers, hurt, CARVE, playNote, floaters, rising, renderer, scene, quality: () => quality, RES_DEF, resources, marker, doneWishes, net, room: () => room, host: () => hostId, selfId, folk, simFolk, showBubble, cat, sunDisc, moonDisc, hostSim, leftOf };
 };
 $('invite').onclick = () => { if (touch && navigator.share) { navigator.share({ title: 'Embers', url: location.href }).catch(() => {}); return; } navigator.clipboard?.writeText(location.href); $('invite').textContent = '✅ Link copied'; setTimeout(() => ($('invite').textContent = '🔗 Invite'), 2000); };
